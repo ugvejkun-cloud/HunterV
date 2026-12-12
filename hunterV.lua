@@ -26,6 +26,8 @@ local Themes = {
 	{ Name = "Sunset", Short = "Sunset", Accent = Color3.fromRGB(245, 158, 11), Bright = Color3.fromRGB(253, 214, 112), Dark = Color3.fromRGB(74, 46, 14), Glow = Color3.fromRGB(255, 175, 40) },
 }
 
+local Cfg, UI, Restore, Spin, TargetSys, Esp = {}, { NavButtons = {}, CardCache = {} }, {}, {}, {}, {}
+
 local Glass = {
 	WindowBg = Color3.fromRGB(10, 14, 24),
 	SidebarBg = Color3.fromRGB(13, 18, 30),
@@ -41,20 +43,22 @@ local Glass = {
 	TextMuted = Color3.fromRGB(112, 126, 154),
 }
 
+do
 local function SanitizeConfigName(name)
 	local s = tostring(name or "Player"):gsub("[^%w_%-]", "_")
 	if #s == 0 then s = "Player" end
 	return string.sub(s, 1, 32)
 end
 
-local CONFIG_USER_KEY = SanitizeConfigName(LocalPlayer.Name)
-local CONFIG_USER_ID = tonumber(LocalPlayer.UserId) or 0
-local CONFIG_FOLDER = "HunterDLS"
-local CONFIG_FILE = string.format("HunterDLS_Config_%s_%d.json", CONFIG_USER_KEY, CONFIG_USER_ID)
-local CONFIG_SHARED_FILE = "HunterDLS_SharedSync.json"
-local CONFIG_LEGACY_FILE = "HunterDLS_Config.json"
-local CONFIG_ATTR = string.format("HunterDLS_SavedConfig_%d", CONFIG_USER_ID)
-local CONFIG_SHARED_ATTR = "HunterDLS_SharedSyncConfig"
+Cfg.UserKey = SanitizeConfigName(LocalPlayer.Name)
+Cfg.UserId = tonumber(LocalPlayer.UserId) or 0
+Cfg.Folder = "HunterDLS"
+Cfg.File = string.format("HunterDLS_Config_%s_%d.json", Cfg.UserKey, Cfg.UserId)
+Cfg.SharedFile = "HunterDLS_SharedSync.json"
+Cfg.LegacyFile = "HunterDLS_Config.json"
+Cfg.Attr = string.format("HunterDLS_SavedConfig_%d", Cfg.UserId)
+Cfg.SharedAttr = "HunterDLS_SharedSyncConfig"
+end
 
 local State = {
 	Unloaded = false,
@@ -535,12 +539,9 @@ local function GetGuiParent()
 	return LocalPlayer:WaitForChild("PlayerGui")
 end
 
-local ScreenGui
-local ScheduleAutoSave
-
 local function ClampToViewport(target, pos)
-	if not ScreenGui then return pos end
-	local vp = ScreenGui.AbsoluteSize
+	if not UI.ScreenGui then return pos end
+	local vp = UI.ScreenGui.AbsoluteSize
 	local sz = target.AbsoluteSize
 	if vp.X < 300 or vp.Y < 200 or sz.X <= 0 or sz.Y <= 0 then return pos end
 	local anchor = target.AnchorPoint
@@ -573,8 +574,8 @@ local function MakeDraggable(handle, target, checkFn, isHudWidget)
 	end))
 	Track(UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if dragging and isHudWidget and ScheduleAutoSave then
-				ScheduleAutoSave(true)
+			if dragging and isHudWidget and Cfg.ScheduleAutoSave then
+				Cfg.ScheduleAutoSave(true)
 			end
 			dragging = false
 		end
@@ -1218,34 +1219,35 @@ end
 -- ==========================================
 -- 3. SCREENGUI, BLUR, COLOR CORRECTION & POOLS
 -- ==========================================
-local MenuBlur = Instance.new("BlurEffect")
-MenuBlur.Name = "HunterDLS_Blur"
-MenuBlur.Size = GetSetting("MenuBlur", "BlurSize") or 18
-MenuBlur.Enabled = Modules.MenuBlur.Enabled
-MenuBlur.Parent = Lighting
+do
+UI.MenuBlur = Instance.new("BlurEffect")
+UI.MenuBlur.Name = "HunterDLS_Blur"
+UI.MenuBlur.Size = GetSetting("MenuBlur", "BlurSize") or 18
+UI.MenuBlur.Enabled = Modules.MenuBlur.Enabled
+UI.MenuBlur.Parent = Lighting
 
-local WorldCC = Instance.new("ColorCorrectionEffect")
-WorldCC.Name = "HunterDLS_ColorCorr"
-WorldCC.Enabled = false
-WorldCC.Parent = Lighting
+UI.WorldCC = Instance.new("ColorCorrectionEffect")
+UI.WorldCC.Name = "HunterDLS_ColorCorr"
+UI.WorldCC.Enabled = false
+UI.WorldCC.Parent = Lighting
 
-ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "HunterDLS_Client"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = GuiParent
+UI.ScreenGui = Instance.new("ScreenGui")
+UI.ScreenGui.Name = "HunterDLS_Client"
+UI.ScreenGui.ResetOnSpawn = false
+UI.ScreenGui.IgnoreGuiInset = true
+UI.ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+UI.ScreenGui.Parent = GuiParent
 
-local VisualLayer = Instance.new("Frame")
-VisualLayer.Name = "VisualLayer"
-VisualLayer.Size = UDim2.fromScale(1, 1)
-VisualLayer.BackgroundTransparency = 1
-VisualLayer.BorderSizePixel = 0
-VisualLayer.ZIndex = 1
-VisualLayer.Parent = ScreenGui
+UI.VisualLayer = Instance.new("Frame")
+UI.VisualLayer.Name = "VisualLayer"
+UI.VisualLayer.Size = UDim2.fromScale(1, 1)
+UI.VisualLayer.BackgroundTransparency = 1
+UI.VisualLayer.BorderSizePixel = 0
+UI.VisualLayer.ZIndex = 1
+UI.VisualLayer.Parent = UI.ScreenGui
 
 -- 3D Target Ring Pool (24 segments)
-local RingSegments = {}
+UI.RingSegments = {}
 for i = 1, 24 do
 	local seg = Instance.new("Part")
 	seg.Name = "HunterDLS_RingSeg"
@@ -1258,20 +1260,20 @@ for i = 1, 24 do
 	seg.Size = Vector3.new(0.14, 0.14, 0.95)
 	seg.Transparency = 1
 	seg.Parent = World3DFolder
-	RingSegments[i] = seg
+	UI.RingSegments[i] = seg
 end
 
-local function Set3DRingVisible(vis)
+function UI.Set3DRingVisible(vis)
 	if State.RingVisible == vis then return end
 	State.RingVisible = vis
 	local tr = vis and 0.22 or 1
 	for i = 1, 24 do
-		RingSegments[i].Transparency = tr
+		UI.RingSegments[i].Transparency = tr
 	end
 end
 
 -- ChinaHat 3D Halo Pool (24 angled segments forming glowing halo cone)
-local HatSegments = {}
+UI.HatSegments = {}
 for i = 1, 24 do
 	local seg = Instance.new("Part")
 	seg.Name = "HunterDLS_ChinaHat"
@@ -1284,20 +1286,20 @@ for i = 1, 24 do
 	seg.Size = Vector3.new(0.18, 0.08, 0.65)
 	seg.Transparency = 1
 	seg.Parent = World3DFolder
-	HatSegments[i] = seg
+	UI.HatSegments[i] = seg
 end
 
-local function SetChinaHatVisible(vis)
+function UI.SetChinaHatVisible(vis)
 	if State.HatVisible == vis then return end
 	State.HatVisible = vis
 	local tr = vis and 0.28 or 1
 	for i = 1, 24 do
-		HatSegments[i].Transparency = tr
+		UI.HatSegments[i].Transparency = tr
 	end
 end
 
 -- JumpCircles Pool (6 expanding neon SurfaceGui rings)
-local JumpCirclePool = {}
+UI.JumpCirclePool = {}
 for i = 1, 6 do
 	local part = Instance.new("Part")
 	part.Name = "HunterDLS_JumpCircle"
@@ -1332,13 +1334,13 @@ for i = 1, 6 do
 	st.Color = Theme().Bright
 	st.Parent = ring
 
-	JumpCirclePool[i] = { Part = part, Gui = sg, Stroke = st, Active = false, Age = 0, MaxAge = 0.65, MaxR = 8, Origin = Vector3.zero }
+	UI.JumpCirclePool[i] = { Part = part, Gui = sg, Stroke = st, Active = false, Age = 0, MaxAge = 0.65, MaxR = 8, Origin = Vector3.zero }
 end
 
-local function SpawnJumpCircle(pos)
+function UI.SpawnJumpCircle(pos)
 	if State.Unloaded or not Modules.JumpCircles.Enabled then return end
-	local slot = JumpCirclePool[1]
-	for _, jc in ipairs(JumpCirclePool) do
+	local slot = UI.JumpCirclePool[1]
+	for _, jc in ipairs(UI.JumpCirclePool) do
 		if not jc.Active then slot = jc; break end
 		if jc.Age > slot.Age then slot = jc end
 	end
@@ -1354,14 +1356,14 @@ local function SpawnJumpCircle(pos)
 end
 
 -- Damage Popups Pool (8 pooled BillboardGuis)
-local DamagePopupPool = {}
+UI.DamagePopupPool = {}
 for i = 1, 8 do
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "HunterDLS_DmgPopup"
 	bb.Size = UDim2.fromOffset(70, 26)
 	bb.AlwaysOnTop = true
 	bb.Enabled = false
-	bb.Parent = ScreenGui
+	bb.Parent = UI.ScreenGui
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.fromScale(1, 1)
@@ -1373,13 +1375,13 @@ for i = 1, 8 do
 	lbl.Text = ""
 	lbl.Parent = bb
 
-	DamagePopupPool[i] = { Gui = bb, Label = lbl, Active = false, Age = 0, BaseOffset = Vector3.zero }
+	UI.DamagePopupPool[i] = { Gui = bb, Label = lbl, Active = false, Age = 0, BaseOffset = Vector3.zero }
 end
 
-local function SpawnDamagePopup(adornee, amount)
+function UI.SpawnDamagePopup(adornee, amount)
 	if State.Unloaded or not adornee then return end
-	local slot = DamagePopupPool[1]
-	for _, dp in ipairs(DamagePopupPool) do
+	local slot = UI.DamagePopupPool[1]
+	for _, dp in ipairs(UI.DamagePopupPool) do
 		if not dp.Active then slot = dp; break end
 		if dp.Age > slot.Age then slot = dp end
 	end
@@ -1395,7 +1397,7 @@ local function SpawnDamagePopup(adornee, amount)
 end
 
 -- HitMarker 2D X Pool (4 rotated frames)
-local HitMarkerLines = {}
+UI.HitMarkerLines = {}
 for i = 1, 4 do
 	local f = Instance.new("Frame")
 	f.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1405,63 +1407,63 @@ for i = 1, 4 do
 	f.BorderSizePixel = 0
 	f.Visible = false
 	f.ZIndex = 4
-	f.Parent = VisualLayer
+	f.Parent = UI.VisualLayer
 	AddCorner(f, 99)
-	HitMarkerLines[i] = f
+	UI.HitMarkerLines[i] = f
 end
 
 -- Custom Crosshair Pool (4 lines + center dot)
-local CrosshairLines = {}
+UI.CrosshairLines = {}
 for i = 1, 4 do
 	local f = Instance.new("Frame")
 	f.AnchorPoint = Vector2.new(0.5, 0.5)
 	f.BorderSizePixel = 0
 	f.Visible = false
 	f.ZIndex = 4
-	f.Parent = VisualLayer
+	f.Parent = UI.VisualLayer
 	AddCorner(f, 99)
-	CrosshairLines[i] = f
+	UI.CrosshairLines[i] = f
 end
-local CrosshairDot = Instance.new("Frame")
-CrosshairDot.AnchorPoint = Vector2.new(0.5, 0.5)
-CrosshairDot.Size = UDim2.fromOffset(3, 3)
-CrosshairDot.BorderSizePixel = 0
-CrosshairDot.Visible = false
-CrosshairDot.ZIndex = 4
-CrosshairDot.Parent = VisualLayer
-AddCorner(CrosshairDot, 99)
+UI.CrosshairDot = Instance.new("Frame")
+UI.CrosshairDot.AnchorPoint = Vector2.new(0.5, 0.5)
+UI.CrosshairDot.Size = UDim2.fromOffset(3, 3)
+UI.CrosshairDot.BorderSizePixel = 0
+UI.CrosshairDot.Visible = false
+UI.CrosshairDot.ZIndex = 4
+UI.CrosshairDot.Parent = UI.VisualLayer
+AddCorner(UI.CrosshairDot, 99)
 
 -- ReachPreview
-local ReachPreview = Instance.new("Part")
-ReachPreview.Name = "HunterDLS_ReachPreview"
-ReachPreview.Anchored = true
-ReachPreview.CanCollide = false
-ReachPreview.CanQuery = false
-ReachPreview.CanTouch = false
-ReachPreview.CastShadow = false
-ReachPreview.Transparency = 1
-ReachPreview.Material = Enum.Material.Neon
-ReachPreview.Parent = World3DFolder
+UI.ReachPreview = Instance.new("Part")
+UI.ReachPreview.Name = "HunterDLS_ReachPreview"
+UI.ReachPreview.Anchored = true
+UI.ReachPreview.CanCollide = false
+UI.ReachPreview.CanQuery = false
+UI.ReachPreview.CanTouch = false
+UI.ReachPreview.CastShadow = false
+UI.ReachPreview.Transparency = 1
+UI.ReachPreview.Material = Enum.Material.Neon
+UI.ReachPreview.Parent = World3DFolder
 
-local ReachBox = Instance.new("SelectionBox")
-ReachBox.Adornee = ReachPreview
-ReachBox.LineThickness = 0.04
-ReachBox.Visible = false
-ReachBox.Parent = ReachPreview
+UI.ReachBox = Instance.new("SelectionBox")
+UI.ReachBox.Adornee = UI.ReachPreview
+UI.ReachBox.LineThickness = 0.04
+UI.ReachBox.Visible = false
+UI.ReachBox.Parent = UI.ReachPreview
 
-local FOVCircle = Instance.new("Frame")
-FOVCircle.Name = "HunterDLS_FOV"
-FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-FOVCircle.Position = UDim2.fromScale(0.5, 0.5)
+UI.FOVCircle = Instance.new("Frame")
+UI.FOVCircle.Name = "HunterDLS_FOV"
+UI.FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+UI.FOVCircle.Position = UDim2.fromScale(0.5, 0.5)
 local initFov = GetSetting("AimAssist", "FOV") or 180
-FOVCircle.Size = UDim2.fromOffset(initFov * 2, initFov * 2)
-FOVCircle.BackgroundColor3 = Theme().Accent
-FOVCircle.BackgroundTransparency = GetSetting("AimAssist", "FOVFill") and 0.90 or 1
-FOVCircle.BorderSizePixel = 0
-FOVCircle.Visible = false
-FOVCircle.ZIndex = 2
-FOVCircle.Parent = ScreenGui
-AddCorner(FOVCircle, 999)
+UI.FOVCircle.Size = UDim2.fromOffset(initFov * 2, initFov * 2)
+UI.FOVCircle.BackgroundColor3 = Theme().Accent
+UI.FOVCircle.BackgroundTransparency = GetSetting("AimAssist", "FOVFill") and 0.90 or 1
+UI.FOVCircle.BorderSizePixel = 0
+UI.FOVCircle.Visible = false
+UI.FOVCircle.ZIndex = 2
+UI.FOVCircle.Parent = UI.ScreenGui
+AddCorner(UI.FOVCircle, 999)
 
 local FOVGrad = Instance.new("UIGradient")
 FOVGrad.Rotation = 45
@@ -1470,32 +1472,34 @@ FOVGrad.Transparency = NumberSequence.new({
 	NumberSequenceKeypoint.new(0.5, 0.80),
 	NumberSequenceKeypoint.new(1, 0.15),
 })
-FOVGrad.Parent = FOVCircle
+FOVGrad.Parent = UI.FOVCircle
 
-local FOVStroke = Instance.new("UIStroke")
-FOVStroke.Thickness = 1.4
-FOVStroke.Color = Theme().Bright
-FOVStroke.Transparency = 0.2
-FOVStroke.Parent = FOVCircle
+UI.FOVStroke = Instance.new("UIStroke")
+UI.FOVStroke.Thickness = 1.4
+UI.FOVStroke.Color = Theme().Bright
+UI.FOVStroke.Transparency = 0.2
+UI.FOVStroke.Parent = UI.FOVCircle
+end
 
 -- ==========================================
 -- 4. TOAST NOTIFICATIONS
 -- ==========================================
-local ToastHolder = Instance.new("Frame")
-ToastHolder.Name = "HunterDLS_Toasts"
-ToastHolder.AnchorPoint = Vector2.new(1, 1)
-ToastHolder.Position = UDim2.new(1, -18, 1, -18)
-ToastHolder.Size = UDim2.fromOffset(264, 290)
-ToastHolder.BackgroundTransparency = 1
-ToastHolder.ClipsDescendants = true
-ToastHolder.ZIndex = 30
-ToastHolder.Parent = ScreenGui
+do
+UI.ToastHolder = Instance.new("Frame")
+UI.ToastHolder.Name = "HunterDLS_Toasts"
+UI.ToastHolder.AnchorPoint = Vector2.new(1, 1)
+UI.ToastHolder.Position = UDim2.new(1, -18, 1, -18)
+UI.ToastHolder.Size = UDim2.fromOffset(264, 290)
+UI.ToastHolder.BackgroundTransparency = 1
+UI.ToastHolder.ClipsDescendants = true
+UI.ToastHolder.ZIndex = 30
+UI.ToastHolder.Parent = UI.ScreenGui
 
 local ToastLayout = Instance.new("UIListLayout")
 ToastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 ToastLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 ToastLayout.Padding = UDim.new(0, 6)
-ToastLayout.Parent = ToastHolder
+ToastLayout.Parent = UI.ToastHolder
 
 local ActiveToasts = {}
 
@@ -1522,7 +1526,7 @@ local function DismissToast(entry)
 	end)
 end
 
-local function PushNotification(title, sub, active)
+function UI.PushNotification(title, sub, active)
 	if State.Unloaded or not Modules.Notifications or not Modules.Notifications.Enabled then return end
 	while #ActiveToasts >= 5 do
 		DismissToast(ActiveToasts[1])
@@ -1534,7 +1538,7 @@ local function PushNotification(title, sub, active)
 	toast.BackgroundColor3 = Glass.WindowBg
 	toast.ClipsDescendants = true
 	toast.ZIndex = 31
-	toast.Parent = ToastHolder
+	toast.Parent = UI.ToastHolder
 	local _, borderEntry = ApplyLiquidGlass(toast, 0.16, 12, active, "toast")
 
 	local bar = Instance.new("Frame")
@@ -1580,6 +1584,7 @@ local function PushNotification(title, sub, active)
 		if not State.Unloaded then DismissToast(entry) end
 	end)
 end
+end
 
 -- ==========================================
 -- 5. LIQUID GLASS HUD WIDGETS
@@ -1588,94 +1593,95 @@ local function CanDragHUD()
 	return not Modules.LockHUD.Enabled
 end
 
-local WatermarkHUD = Instance.new("Frame")
-WatermarkHUD.Name = "WatermarkHUD"
-WatermarkHUD.Size = UDim2.fromOffset(248, 36)
-WatermarkHUD.Position = UDim2.fromOffset(18, 18)
-WatermarkHUD.BackgroundColor3 = Glass.WindowBg
-WatermarkHUD.Visible = Modules.WatermarkHUD.Enabled
-WatermarkHUD.ZIndex = 5
-WatermarkHUD.Parent = ScreenGui
-ApplyLiquidGlass(WatermarkHUD, 0.18, 12, true, "persistent")
-MakeDraggable(WatermarkHUD, WatermarkHUD, CanDragHUD, true)
+do
+UI.WatermarkHUD = Instance.new("Frame")
+UI.WatermarkHUD.Name = "WatermarkHUD"
+UI.WatermarkHUD.Size = UDim2.fromOffset(248, 36)
+UI.WatermarkHUD.Position = UDim2.fromOffset(18, 18)
+UI.WatermarkHUD.BackgroundColor3 = Glass.WindowBg
+UI.WatermarkHUD.Visible = Modules.WatermarkHUD.Enabled
+UI.WatermarkHUD.ZIndex = 5
+UI.WatermarkHUD.Parent = UI.ScreenGui
+ApplyLiquidGlass(UI.WatermarkHUD, 0.18, 12, true, "persistent")
+MakeDraggable(UI.WatermarkHUD, UI.WatermarkHUD, CanDragHUD, true)
 
-local WatermarkLogo = CreateHexagonEmblem(WatermarkHUD, 19, 6)
-WatermarkLogo.Holder.AnchorPoint = Vector2.new(0, 0.5)
-WatermarkLogo.Holder.Position = UDim2.new(0, 9, 0.5, 0)
+UI.WatermarkLogo = CreateHexagonEmblem(UI.WatermarkHUD, 19, 6)
+UI.WatermarkLogo.Holder.AnchorPoint = Vector2.new(0, 0.5)
+UI.WatermarkLogo.Holder.Position = UDim2.new(0, 9, 0.5, 0)
 
-local WatermarkText = Instance.new("TextLabel")
-WatermarkText.Position = UDim2.fromOffset(35, 0)
-WatermarkText.Size = UDim2.new(1, -44, 1, 0)
-WatermarkText.BackgroundTransparency = 1
-WatermarkText.RichText = true
-WatermarkText.Font = Enum.Font.GothamBold
-WatermarkText.TextSize = 11
-WatermarkText.TextColor3 = Glass.TextPrimary
-WatermarkText.TextXAlignment = Enum.TextXAlignment.Left
-WatermarkText.Text = 'Hunter<font color="#82C3FF">DLS</font>  •  60 FPS  •  0 ms'
-WatermarkText.ZIndex = 6
-WatermarkText.Parent = WatermarkHUD
+UI.WatermarkText = Instance.new("TextLabel")
+UI.WatermarkText.Position = UDim2.fromOffset(35, 0)
+UI.WatermarkText.Size = UDim2.new(1, -44, 1, 0)
+UI.WatermarkText.BackgroundTransparency = 1
+UI.WatermarkText.RichText = true
+UI.WatermarkText.Font = Enum.Font.GothamBold
+UI.WatermarkText.TextSize = 11
+UI.WatermarkText.TextColor3 = Glass.TextPrimary
+UI.WatermarkText.TextXAlignment = Enum.TextXAlignment.Left
+UI.WatermarkText.Text = 'Hunter<font color="#82C3FF">DLS</font>  •  60 FPS  •  0 ms'
+UI.WatermarkText.ZIndex = 6
+UI.WatermarkText.Parent = UI.WatermarkHUD
 
 local lastWmLen = 0
-local function UpdateWatermarkText(fps, ping)
+function UI.UpdateWatermarkText(fps, ping)
 	local th = Theme()
 	local hex = string.format("#%02X%02X%02X", math.floor(th.Bright.R * 255), math.floor(th.Bright.G * 255), math.floor(th.Bright.B * 255))
 	local plain = string.format("HunterDLS  •  %d FPS  •  %d ms", fps, ping)
-	WatermarkText.Text = string.format('Hunter<font color="%s">DLS</font>  •  %d FPS  •  %d ms', hex, fps, ping)
+	UI.WatermarkText.Text = string.format('Hunter<font color="%s">DLS</font>  •  %d FPS  •  %d ms', hex, fps, ping)
 	if #plain ~= lastWmLen then
 		lastWmLen = #plain
 		local sz = TextService:GetTextSize(plain, 11, Enum.Font.GothamBold, Vector2.new(600, 36))
-		WatermarkHUD.Size = UDim2.fromOffset(math.max(204, math.ceil(sz.X) + 50), 36)
+		UI.WatermarkHUD.Size = UDim2.fromOffset(math.max(204, math.ceil(sz.X) + 50), 36)
 	end
 end
-UpdateWatermarkText(60, 0)
+UI.UpdateWatermarkText(60, 0)
 
-local TargetHUD = Instance.new("Frame")
-TargetHUD.Name = "TargetHUD"
-TargetHUD.AnchorPoint = Vector2.new(0.5, 0)
-TargetHUD.Position = UDim2.new(0.5, 0, 0, 18)
-TargetHUD.Size = UDim2.fromOffset(252, 56)
-TargetHUD.BackgroundColor3 = Glass.WindowBg
-TargetHUD.Visible = false
-TargetHUD.ZIndex = 5
-TargetHUD.Parent = ScreenGui
-ApplyLiquidGlass(TargetHUD, 0.18, 14, true, "persistent")
-MakeDraggable(TargetHUD, TargetHUD, CanDragHUD, true)
+UI.TargetHUD = Instance.new("Frame")
+UI.TargetHUD.Name = "TargetHUD"
+UI.TargetHUD.AnchorPoint = Vector2.new(0.5, 0)
+UI.TargetHUD.Position = UDim2.new(0.5, 0, 0, 18)
+UI.TargetHUD.Size = UDim2.fromOffset(252, 56)
+UI.TargetHUD.BackgroundColor3 = Glass.WindowBg
+UI.TargetHUD.Visible = false
+UI.TargetHUD.ZIndex = 5
+UI.TargetHUD.Parent = UI.ScreenGui
+ApplyLiquidGlass(UI.TargetHUD, 0.18, 14, true, "persistent")
+MakeDraggable(UI.TargetHUD, UI.TargetHUD, CanDragHUD, true)
 
-local TargetAvatar = Instance.new("ImageLabel")
-TargetAvatar.Position = UDim2.fromOffset(10, 10)
-TargetAvatar.Size = UDim2.fromOffset(36, 36)
-TargetAvatar.BackgroundColor3 = Glass.PillBg
-TargetAvatar.BackgroundTransparency = 0.25
-TargetAvatar.BorderSizePixel = 0
-TargetAvatar.ZIndex = 6
-TargetAvatar.Parent = TargetHUD
-AddCorner(TargetAvatar, 99)
+UI.TargetAvatar = Instance.new("ImageLabel")
+UI.TargetAvatar.Position = UDim2.fromOffset(10, 10)
+UI.TargetAvatar.Size = UDim2.fromOffset(36, 36)
+UI.TargetAvatar.BackgroundColor3 = Glass.PillBg
+UI.TargetAvatar.BackgroundTransparency = 0.25
+UI.TargetAvatar.BorderSizePixel = 0
+UI.TargetAvatar.ZIndex = 6
+UI.TargetAvatar.Parent = UI.TargetHUD
+AddCorner(UI.TargetAvatar, 99)
 
-local TargetNameLbl = Instance.new("TextLabel")
-TargetNameLbl.Position = UDim2.fromOffset(54, 8)
-TargetNameLbl.Size = UDim2.new(1, -64, 0, 16)
-TargetNameLbl.BackgroundTransparency = 1
-TargetNameLbl.Font = Enum.Font.GothamBold
-TargetNameLbl.TextSize = 12
-TargetNameLbl.TextColor3 = Glass.TextPrimary
-TargetNameLbl.TextXAlignment = Enum.TextXAlignment.Left
-TargetNameLbl.TextTruncate = Enum.TextTruncate.AtEnd
-TargetNameLbl.Text = L().Target
-TargetNameLbl.ZIndex = 6
-TargetNameLbl.Parent = TargetHUD
+UI.TargetNameLbl = Instance.new("TextLabel")
+UI.TargetNameLbl.Position = UDim2.fromOffset(54, 8)
+UI.TargetNameLbl.Size = UDim2.new(1, -64, 0, 16)
+UI.TargetNameLbl.BackgroundTransparency = 1
+UI.TargetNameLbl.Font = Enum.Font.GothamBold
+UI.TargetNameLbl.TextSize = 12
+UI.TargetNameLbl.TextColor3 = Glass.TextPrimary
+UI.TargetNameLbl.TextXAlignment = Enum.TextXAlignment.Left
+UI.TargetNameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+UI.TargetNameLbl.Text = L().Target
+UI.TargetNameLbl.ZIndex = 6
+UI.TargetNameLbl.Parent = UI.TargetHUD
 
-local TargetSubLbl = Instance.new("TextLabel")
-TargetSubLbl.Position = UDim2.fromOffset(54, 24)
-TargetSubLbl.Size = UDim2.new(1, -64, 0, 12)
-TargetSubLbl.BackgroundTransparency = 1
-TargetSubLbl.Font = Enum.Font.GothamMedium
-TargetSubLbl.TextSize = 10
-TargetSubLbl.TextColor3 = Glass.TextSecondary
-TargetSubLbl.TextXAlignment = Enum.TextXAlignment.Left
-TargetSubLbl.Text = "100 / 100 HP  •  0m"
-TargetSubLbl.ZIndex = 6
-TargetSubLbl.Parent = TargetHUD
+UI.TargetSubLbl = Instance.new("TextLabel")
+UI.TargetSubLbl.Position = UDim2.fromOffset(54, 24)
+UI.TargetSubLbl.Size = UDim2.new(1, -64, 0, 12)
+UI.TargetSubLbl.BackgroundTransparency = 1
+UI.TargetSubLbl.Font = Enum.Font.GothamMedium
+UI.TargetSubLbl.TextSize = 10
+UI.TargetSubLbl.TextColor3 = Glass.TextSecondary
+UI.TargetSubLbl.TextXAlignment = Enum.TextXAlignment.Left
+UI.TargetSubLbl.Text = "100 / 100 HP  •  0m"
+UI.TargetSubLbl.ZIndex = 6
+UI.TargetSubLbl.Parent = UI.TargetHUD
 
 local TargetHPBg = Instance.new("Frame")
 TargetHPBg.Position = UDim2.fromOffset(54, 41)
@@ -1684,67 +1690,67 @@ TargetHPBg.BackgroundColor3 = Glass.PillBg
 TargetHPBg.BorderSizePixel = 0
 TargetHPBg.ClipsDescendants = true
 TargetHPBg.ZIndex = 6
-TargetHPBg.Parent = TargetHUD
+TargetHPBg.Parent = UI.TargetHUD
 AddCorner(TargetHPBg, 99)
 
-local TargetHPTrail = Instance.new("Frame")
-TargetHPTrail.Size = UDim2.fromScale(1, 1)
-TargetHPTrail.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-TargetHPTrail.BackgroundTransparency = 0.55
-TargetHPTrail.BorderSizePixel = 0
-TargetHPTrail.ZIndex = 7
-TargetHPTrail.Parent = TargetHPBg
-AddCorner(TargetHPTrail, 99)
+UI.TargetHPTrail = Instance.new("Frame")
+UI.TargetHPTrail.Size = UDim2.fromScale(1, 1)
+UI.TargetHPTrail.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+UI.TargetHPTrail.BackgroundTransparency = 0.55
+UI.TargetHPTrail.BorderSizePixel = 0
+UI.TargetHPTrail.ZIndex = 7
+UI.TargetHPTrail.Parent = TargetHPBg
+AddCorner(UI.TargetHPTrail, 99)
 
-local TargetHPFill = Instance.new("Frame")
-TargetHPFill.Size = UDim2.fromScale(1, 1)
-TargetHPFill.BackgroundColor3 = Theme().Bright
-TargetHPFill.BorderSizePixel = 0
-TargetHPFill.ZIndex = 8
-TargetHPFill.Parent = TargetHPBg
-AddCorner(TargetHPFill, 99)
+UI.TargetHPFill = Instance.new("Frame")
+UI.TargetHPFill.Size = UDim2.fromScale(1, 1)
+UI.TargetHPFill.BackgroundColor3 = Theme().Bright
+UI.TargetHPFill.BorderSizePixel = 0
+UI.TargetHPFill.ZIndex = 8
+UI.TargetHPFill.Parent = TargetHPBg
+AddCorner(UI.TargetHPFill, 99)
 
-local CoordsHUD = Instance.new("Frame")
-CoordsHUD.Name = "CoordsHUD"
-CoordsHUD.Size = UDim2.fromOffset(248, 32)
-CoordsHUD.Position = UDim2.fromOffset(18, 60)
-CoordsHUD.BackgroundColor3 = Glass.WindowBg
-CoordsHUD.Visible = Modules.CoordsHud.Enabled
-CoordsHUD.ZIndex = 5
-CoordsHUD.Parent = ScreenGui
-ApplyLiquidGlass(CoordsHUD, 0.20, 10, false, "persistent")
-MakeDraggable(CoordsHUD, CoordsHUD, CanDragHUD, true)
+UI.CoordsHUD = Instance.new("Frame")
+UI.CoordsHUD.Name = "CoordsHUD"
+UI.CoordsHUD.Size = UDim2.fromOffset(248, 32)
+UI.CoordsHUD.Position = UDim2.fromOffset(18, 60)
+UI.CoordsHUD.BackgroundColor3 = Glass.WindowBg
+UI.CoordsHUD.Visible = Modules.CoordsHud.Enabled
+UI.CoordsHUD.ZIndex = 5
+UI.CoordsHUD.Parent = UI.ScreenGui
+ApplyLiquidGlass(UI.CoordsHUD, 0.20, 10, false, "persistent")
+MakeDraggable(UI.CoordsHUD, UI.CoordsHUD, CanDragHUD, true)
 
-local CoordsText = Instance.new("TextLabel")
-CoordsText.Position = UDim2.fromOffset(12, 0)
-CoordsText.Size = UDim2.new(1, -24, 1, 0)
-CoordsText.BackgroundTransparency = 1
-CoordsText.Font = Enum.Font.GothamMedium
-CoordsText.TextSize = 11
-CoordsText.TextColor3 = Glass.TextPrimary
-CoordsText.TextXAlignment = Enum.TextXAlignment.Left
-CoordsText.Text = "XYZ: 0, 0, 0  [N]"
-CoordsText.ZIndex = 6
-CoordsText.Parent = CoordsHUD
+UI.CoordsText = Instance.new("TextLabel")
+UI.CoordsText.Position = UDim2.fromOffset(12, 0)
+UI.CoordsText.Size = UDim2.new(1, -24, 1, 0)
+UI.CoordsText.BackgroundTransparency = 1
+UI.CoordsText.Font = Enum.Font.GothamMedium
+UI.CoordsText.TextSize = 11
+UI.CoordsText.TextColor3 = Glass.TextPrimary
+UI.CoordsText.TextXAlignment = Enum.TextXAlignment.Left
+UI.CoordsText.Text = "XYZ: 0, 0, 0  [N]"
+UI.CoordsText.ZIndex = 6
+UI.CoordsText.Parent = UI.CoordsHUD
 
-local KeyStrokesHUD = Instance.new("Frame")
-KeyStrokesHUD.Name = "KeyStrokesHUD"
-KeyStrokesHUD.Size = UDim2.fromOffset(132, 114)
-KeyStrokesHUD.Position = UDim2.fromOffset(18, 100)
-KeyStrokesHUD.BackgroundTransparency = 1
-KeyStrokesHUD.Visible = Modules.KeyStrokes.Enabled
-KeyStrokesHUD.ZIndex = 5
-KeyStrokesHUD.Parent = ScreenGui
-MakeDraggable(KeyStrokesHUD, KeyStrokesHUD, CanDragHUD, true)
+UI.KeyStrokesHUD = Instance.new("Frame")
+UI.KeyStrokesHUD.Name = "KeyStrokesHUD"
+UI.KeyStrokesHUD.Size = UDim2.fromOffset(132, 114)
+UI.KeyStrokesHUD.Position = UDim2.fromOffset(18, 100)
+UI.KeyStrokesHUD.BackgroundTransparency = 1
+UI.KeyStrokesHUD.Visible = Modules.KeyStrokes.Enabled
+UI.KeyStrokesHUD.ZIndex = 5
+UI.KeyStrokesHUD.Parent = UI.ScreenGui
+MakeDraggable(UI.KeyStrokesHUD, UI.KeyStrokesHUD, CanDragHUD, true)
 
-local KeyCapFrames = {}
+UI.KeyCapFrames = {}
 local function CreateKeyCap(id, label, pos, size)
 	local cap = Instance.new("Frame")
 	cap.Position = pos
 	cap.Size = size
 	cap.BackgroundColor3 = Glass.WindowBg
 	cap.ZIndex = 5
-	cap.Parent = KeyStrokesHUD
+	cap.Parent = UI.KeyStrokesHUD
 	local st = ApplyLiquidGlass(cap, 0.20, 9, false, "persistent")
 
 	local lbl = Instance.new("TextLabel")
@@ -1757,7 +1763,7 @@ local function CreateKeyCap(id, label, pos, size)
 	lbl.ZIndex = 6
 	lbl.Parent = cap
 
-	KeyCapFrames[id] = { Frame = cap, Stroke = st, Label = lbl, Alpha = 0 }
+	UI.KeyCapFrames[id] = { Frame = cap, Stroke = st, Label = lbl, Alpha = 0 }
 end
 
 CreateKeyCap("W", "W", UDim2.fromOffset(45, 0), UDim2.fromOffset(42, 36))
@@ -1767,39 +1773,39 @@ CreateKeyCap("D", "D", UDim2.fromOffset(90, 40), UDim2.fromOffset(42, 36))
 CreateKeyCap("LMB", "LMB", UDim2.fromOffset(0, 80), UDim2.fromOffset(64, 34))
 CreateKeyCap("RMB", "RMB", UDim2.fromOffset(68, 80), UDim2.fromOffset(64, 34))
 
-local RadarHUD = Instance.new("Frame")
-RadarHUD.Name = "RadarHUD"
-RadarHUD.Size = UDim2.fromOffset(132, 152)
-RadarHUD.Position = UDim2.fromOffset(18, 222)
-RadarHUD.BackgroundColor3 = Glass.WindowBg
-RadarHUD.Visible = Modules.RadarHUD.Enabled
-RadarHUD.ZIndex = 5
-RadarHUD.Parent = ScreenGui
-ApplyLiquidGlass(RadarHUD, 0.20, 12, false, "persistent")
-MakeDraggable(RadarHUD, RadarHUD, CanDragHUD, true)
+UI.RadarHUD = Instance.new("Frame")
+UI.RadarHUD.Name = "RadarHUD"
+UI.RadarHUD.Size = UDim2.fromOffset(132, 152)
+UI.RadarHUD.Position = UDim2.fromOffset(18, 222)
+UI.RadarHUD.BackgroundColor3 = Glass.WindowBg
+UI.RadarHUD.Visible = Modules.RadarHUD.Enabled
+UI.RadarHUD.ZIndex = 5
+UI.RadarHUD.Parent = UI.ScreenGui
+ApplyLiquidGlass(UI.RadarHUD, 0.20, 12, false, "persistent")
+MakeDraggable(UI.RadarHUD, UI.RadarHUD, CanDragHUD, true)
 
-local RadarLbl = Instance.new("TextLabel")
-RadarLbl.Position = UDim2.fromOffset(10, 2)
-RadarLbl.Size = UDim2.new(1, -20, 0, 18)
-RadarLbl.BackgroundTransparency = 1
-RadarLbl.Font = Enum.Font.GothamBold
-RadarLbl.TextSize = 10
-RadarLbl.TextColor3 = Glass.TextSecondary
-RadarLbl.TextXAlignment = Enum.TextXAlignment.Left
-RadarLbl.Text = L().Radar
-RadarLbl.ZIndex = 6
-RadarLbl.Parent = RadarHUD
+UI.RadarLbl = Instance.new("TextLabel")
+UI.RadarLbl.Position = UDim2.fromOffset(10, 2)
+UI.RadarLbl.Size = UDim2.new(1, -20, 0, 18)
+UI.RadarLbl.BackgroundTransparency = 1
+UI.RadarLbl.Font = Enum.Font.GothamBold
+UI.RadarLbl.TextSize = 10
+UI.RadarLbl.TextColor3 = Glass.TextSecondary
+UI.RadarLbl.TextXAlignment = Enum.TextXAlignment.Left
+UI.RadarLbl.Text = L().Radar
+UI.RadarLbl.ZIndex = 6
+UI.RadarLbl.Parent = UI.RadarHUD
 
-local RadarBox = Instance.new("Frame")
-RadarBox.Position = UDim2.fromOffset(6, 22)
-RadarBox.Size = UDim2.new(1, -12, 1, -28)
-RadarBox.BackgroundColor3 = Glass.CardBg
-RadarBox.BackgroundTransparency = 0.40
-RadarBox.BorderSizePixel = 0
-RadarBox.ClipsDescendants = true
-RadarBox.ZIndex = 6
-RadarBox.Parent = RadarHUD
-AddCorner(RadarBox, 8)
+UI.RadarBox = Instance.new("Frame")
+UI.RadarBox.Position = UDim2.fromOffset(6, 22)
+UI.RadarBox.Size = UDim2.new(1, -12, 1, -28)
+UI.RadarBox.BackgroundColor3 = Glass.CardBg
+UI.RadarBox.BackgroundTransparency = 0.40
+UI.RadarBox.BorderSizePixel = 0
+UI.RadarBox.ClipsDescendants = true
+UI.RadarBox.ZIndex = 6
+UI.RadarBox.Parent = UI.RadarHUD
+AddCorner(UI.RadarBox, 8)
 
 for _, cfg in ipairs({
 	{ Size = UDim2.new(1, 0, 0, 1) },
@@ -1813,7 +1819,7 @@ for _, cfg in ipairs({
 	line.BackgroundTransparency = 0.85
 	line.BorderSizePixel = 0
 	line.ZIndex = 6
-	line.Parent = RadarBox
+	line.Parent = UI.RadarBox
 end
 
 local SelfRadarDot = Instance.new("Frame")
@@ -1823,25 +1829,25 @@ SelfRadarDot.Size = UDim2.fromOffset(6, 6)
 SelfRadarDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 SelfRadarDot.BorderSizePixel = 0
 SelfRadarDot.ZIndex = 8
-SelfRadarDot.Parent = RadarBox
+SelfRadarDot.Parent = UI.RadarBox
 AddCorner(SelfRadarDot, 99)
 
-local ArrayListFrame = Instance.new("Frame")
-ArrayListFrame.Name = "ArrayListHUD"
-ArrayListFrame.AnchorPoint = Vector2.new(1, 0)
-ArrayListFrame.Position = UDim2.new(1, -18, 0, 18)
-ArrayListFrame.Size = UDim2.fromOffset(180, 28)
-ArrayListFrame.BackgroundTransparency = 1
-ArrayListFrame.Visible = Modules.ArrayList.Enabled
-ArrayListFrame.ZIndex = 5
-ArrayListFrame.Parent = ScreenGui
-MakeDraggable(ArrayListFrame, ArrayListFrame, CanDragHUD, true)
+UI.ArrayListFrame = Instance.new("Frame")
+UI.ArrayListFrame.Name = "ArrayListHUD"
+UI.ArrayListFrame.AnchorPoint = Vector2.new(1, 0)
+UI.ArrayListFrame.Position = UDim2.new(1, -18, 0, 18)
+UI.ArrayListFrame.Size = UDim2.fromOffset(180, 28)
+UI.ArrayListFrame.BackgroundTransparency = 1
+UI.ArrayListFrame.Visible = Modules.ArrayList.Enabled
+UI.ArrayListFrame.ZIndex = 5
+UI.ArrayListFrame.Parent = UI.ScreenGui
+MakeDraggable(UI.ArrayListFrame, UI.ArrayListFrame, CanDragHUD, true)
 
 local ArrayLayout = Instance.new("UIListLayout")
 ArrayLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 ArrayLayout.SortOrder = Enum.SortOrder.LayoutOrder
 ArrayLayout.Padding = UDim.new(0, 4)
-ArrayLayout.Parent = ArrayListFrame
+ArrayLayout.Parent = UI.ArrayListFrame
 
 local ArrayPillPool = {}
 local function GetArrayPill(index)
@@ -1852,7 +1858,7 @@ local function GetArrayPill(index)
 	pill.BackgroundTransparency = 0.18
 	pill.BorderSizePixel = 0
 	pill.ZIndex = 5
-	pill.Parent = ArrayListFrame
+	pill.Parent = UI.ArrayListFrame
 	AddCorner(pill, 8)
 
 	local st = Instance.new("UIStroke")
@@ -1887,8 +1893,8 @@ local function GetArrayPill(index)
 	return item
 end
 
-local function RefreshArrayList()
-	ArrayListFrame.Visible = Modules.ArrayList.Enabled
+function UI.RefreshArrayList()
+	UI.ArrayListFrame.Visible = Modules.ArrayList.Enabled
 	if not Modules.ArrayList.Enabled then
 		for _, item in ipairs(ArrayPillPool) do item.Pill.Visible = false end
 		return
@@ -1921,59 +1927,61 @@ local function RefreshArrayList()
 	for i = #list + 1, #ArrayPillPool do
 		ArrayPillPool[i].Pill.Visible = false
 	end
-	ArrayListFrame.Size = UDim2.fromOffset(maxW, math.max(24, #list * 28 - 4))
+	UI.ArrayListFrame.Size = UDim2.fromOffset(maxW, math.max(24, #list * 28 - 4))
 end
 
-local HUDWidgets = {
-	Watermark = WatermarkHUD,
-	Target = TargetHUD,
-	Coords = CoordsHUD,
-	KeyStrokes = KeyStrokesHUD,
-	Radar = RadarHUD,
-	ArrayList = ArrayListFrame,
+UI.HUDWidgets = {
+	Watermark = UI.WatermarkHUD,
+	Target = UI.TargetHUD,
+	Coords = UI.CoordsHUD,
+	KeyStrokes = UI.KeyStrokesHUD,
+	Radar = UI.RadarHUD,
+	ArrayList = UI.ArrayListFrame,
+end
 }
 
 -- ==========================================
 -- 6. PREMIUM FROSTED LIQUID GLASS CLICK GUI
 -- ==========================================
-local WindowHolder = Instance.new("Frame")
-WindowHolder.Name = "HunterDLS_Holder"
-WindowHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-WindowHolder.Position = UDim2.fromScale(0.5, 0.5)
-WindowHolder.Size = UDim2.fromOffset(800, 512)
-WindowHolder.BackgroundTransparency = 1
-WindowHolder.ZIndex = 10
-WindowHolder.Parent = ScreenGui
+do
+UI.WindowHolder = Instance.new("Frame")
+UI.WindowHolder.Name = "HunterDLS_Holder"
+UI.WindowHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+UI.WindowHolder.Position = UDim2.fromScale(0.5, 0.5)
+UI.WindowHolder.Size = UDim2.fromOffset(800, 512)
+UI.WindowHolder.BackgroundTransparency = 1
+UI.WindowHolder.ZIndex = 10
+UI.WindowHolder.Parent = UI.ScreenGui
 
-local MenuScale = Instance.new("UIScale")
-MenuScale.Scale = 1
-MenuScale.Parent = WindowHolder
+UI.MenuScale = Instance.new("UIScale")
+UI.MenuScale.Scale = 1
+UI.MenuScale.Parent = UI.WindowHolder
 
 -- Hidden parking frame for CardCache optimization (zero Destroy/recreate on category switch!)
-local CardPark = Instance.new("Frame")
-CardPark.Name = "CardPark"
-CardPark.Size = UDim2.fromOffset(0, 0)
-CardPark.Visible = false
-CardPark.Parent = WindowHolder
+UI.CardPark = Instance.new("Frame")
+UI.CardPark.Name = "CardPark"
+UI.CardPark.Size = UDim2.fromOffset(0, 0)
+UI.CardPark.Visible = false
+UI.CardPark.Parent = UI.WindowHolder
 
-local MainWindow = Instance.new("Frame")
-MainWindow.Name = "HunterDLS_Main"
-MainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
-MainWindow.Position = UDim2.fromScale(0.5, 0.5)
-MainWindow.Size = UDim2.fromScale(1, 1)
-MainWindow.BackgroundColor3 = Glass.WindowBg
-MainWindow.ClipsDescendants = true
-MainWindow.ZIndex = 10
-MainWindow.Parent = WindowHolder
-ApplyLiquidGlass(MainWindow, 0.14, 18, false, "persistent")
+UI.MainWindow = Instance.new("Frame")
+UI.MainWindow.Name = "HunterDLS_Main"
+UI.MainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
+UI.MainWindow.Position = UDim2.fromScale(0.5, 0.5)
+UI.MainWindow.Size = UDim2.fromScale(1, 1)
+UI.MainWindow.BackgroundColor3 = Glass.WindowBg
+UI.MainWindow.ClipsDescendants = true
+UI.MainWindow.ZIndex = 10
+UI.MainWindow.Parent = UI.WindowHolder
+ApplyLiquidGlass(UI.MainWindow, 0.14, 18, false, "persistent")
 
-local MeshWashTop = Instance.new("Frame")
-MeshWashTop.Size = UDim2.fromScale(1, 1)
-MeshWashTop.BackgroundColor3 = Theme().Glow
-MeshWashTop.BackgroundTransparency = 0
-MeshWashTop.BorderSizePixel = 0
-MeshWashTop.ZIndex = 10
-MeshWashTop.Parent = MainWindow
+UI.MeshWashTop = Instance.new("Frame")
+UI.MeshWashTop.Size = UDim2.fromScale(1, 1)
+UI.MeshWashTop.BackgroundColor3 = Theme().Glow
+UI.MeshWashTop.BackgroundTransparency = 0
+UI.MeshWashTop.BorderSizePixel = 0
+UI.MeshWashTop.ZIndex = 10
+UI.MeshWashTop.Parent = UI.MainWindow
 
 local MeshGradTop = Instance.new("UIGradient")
 MeshGradTop.Rotation = 135
@@ -1982,15 +1990,15 @@ MeshGradTop.Transparency = NumberSequence.new({
 	NumberSequenceKeypoint.new(0.45, 0.94),
 	NumberSequenceKeypoint.new(1, 1),
 })
-MeshGradTop.Parent = MeshWashTop
+MeshGradTop.Parent = UI.MeshWashTop
 
-local MeshWashBottom = Instance.new("Frame")
-MeshWashBottom.Size = UDim2.fromScale(1, 1)
-MeshWashBottom.BackgroundColor3 = Theme().Bright
-MeshWashBottom.BackgroundTransparency = 0
-MeshWashBottom.BorderSizePixel = 0
-MeshWashBottom.ZIndex = 10
-MeshWashBottom.Parent = MainWindow
+UI.MeshWashBottom = Instance.new("Frame")
+UI.MeshWashBottom.Size = UDim2.fromScale(1, 1)
+UI.MeshWashBottom.BackgroundColor3 = Theme().Bright
+UI.MeshWashBottom.BackgroundTransparency = 0
+UI.MeshWashBottom.BorderSizePixel = 0
+UI.MeshWashBottom.ZIndex = 10
+UI.MeshWashBottom.Parent = UI.MainWindow
 
 local MeshGradBottom = Instance.new("UIGradient")
 MeshGradBottom.Rotation = 315
@@ -1999,7 +2007,7 @@ MeshGradBottom.Transparency = NumberSequence.new({
 	NumberSequenceKeypoint.new(0.4, 0.98),
 	NumberSequenceKeypoint.new(1, 1),
 })
-MeshGradBottom.Parent = MeshWashBottom
+MeshGradBottom.Parent = UI.MeshWashBottom
 
 -- Left Floating Sidebar
 local Sidebar = Instance.new("Frame")
@@ -2007,9 +2015,9 @@ Sidebar.Position = UDim2.fromOffset(10, 10)
 Sidebar.Size = UDim2.new(0, 186, 1, -20)
 Sidebar.BackgroundColor3 = Glass.SidebarBg
 Sidebar.ZIndex = 11
-Sidebar.Parent = MainWindow
+Sidebar.Parent = UI.MainWindow
 ApplyLiquidGlass(Sidebar, 0.16, 14, false, "persistent")
-MakeDraggable(Sidebar, WindowHolder)
+MakeDraggable(Sidebar, UI.WindowHolder)
 
 local BrandHeader = Instance.new("Frame")
 BrandHeader.Position = UDim2.fromOffset(14, 14)
@@ -2018,22 +2026,22 @@ BrandHeader.BackgroundTransparency = 1
 BrandHeader.ZIndex = 12
 BrandHeader.Parent = Sidebar
 
-local BrandHex = CreateHexagonEmblem(BrandHeader, 26, 13)
-BrandHex.Holder.AnchorPoint = Vector2.new(0, 0.5)
-BrandHex.Holder.Position = UDim2.new(0, 0, 0.5, 0)
+UI.BrandHex = CreateHexagonEmblem(BrandHeader, 26, 13)
+UI.BrandHex.Holder.AnchorPoint = Vector2.new(0, 0.5)
+UI.BrandHex.Holder.Position = UDim2.new(0, 0, 0.5, 0)
 
-local LogoTitle = Instance.new("TextLabel")
-LogoTitle.Position = UDim2.fromOffset(34, 0)
-LogoTitle.Size = UDim2.new(1, -34, 1, 0)
-LogoTitle.BackgroundTransparency = 1
-LogoTitle.RichText = true
-LogoTitle.Font = Enum.Font.GothamBlack
-LogoTitle.TextSize = 17
-LogoTitle.TextColor3 = Glass.TextPrimary
-LogoTitle.TextXAlignment = Enum.TextXAlignment.Left
-LogoTitle.Text = 'Hunter<font color="#82C3FF">DLS</font>'
-LogoTitle.ZIndex = 13
-LogoTitle.Parent = BrandHeader
+UI.LogoTitle = Instance.new("TextLabel")
+UI.LogoTitle.Position = UDim2.fromOffset(34, 0)
+UI.LogoTitle.Size = UDim2.new(1, -34, 1, 0)
+UI.LogoTitle.BackgroundTransparency = 1
+UI.LogoTitle.RichText = true
+UI.LogoTitle.Font = Enum.Font.GothamBlack
+UI.LogoTitle.TextSize = 17
+UI.LogoTitle.TextColor3 = Glass.TextPrimary
+UI.LogoTitle.TextXAlignment = Enum.TextXAlignment.Left
+UI.LogoTitle.Text = 'Hunter<font color="#82C3FF">DLS</font>'
+UI.LogoTitle.ZIndex = 13
+UI.LogoTitle.Parent = BrandHeader
 
 local NavHolder = Instance.new("Frame")
 NavHolder.Position = UDim2.fromOffset(10, 62)
@@ -2042,34 +2050,34 @@ NavHolder.BackgroundTransparency = 1
 NavHolder.ZIndex = 12
 NavHolder.Parent = Sidebar
 
-local NavActivePill = Instance.new("Frame")
-NavActivePill.Position = UDim2.fromOffset(0, 0)
-NavActivePill.Size = UDim2.new(1, 0, 0, 34)
-NavActivePill.BackgroundColor3 = Theme().Dark
-NavActivePill.ZIndex = 12
-NavActivePill.Parent = NavHolder
-ApplyLiquidGlass(NavActivePill, 0.14, 10, true, "persistent")
+UI.NavActivePill = Instance.new("Frame")
+UI.NavActivePill.Position = UDim2.fromOffset(0, 0)
+UI.NavActivePill.Size = UDim2.new(1, 0, 0, 34)
+UI.NavActivePill.BackgroundColor3 = Theme().Dark
+UI.NavActivePill.ZIndex = 12
+UI.NavActivePill.Parent = NavHolder
+ApplyLiquidGlass(UI.NavActivePill, 0.14, 10, true, "persistent")
 
-local NavActiveBar = Instance.new("Frame")
-NavActiveBar.AnchorPoint = Vector2.new(0, 0.5)
-NavActiveBar.Position = UDim2.new(0, 4, 0.5, 0)
-NavActiveBar.Size = UDim2.fromOffset(3, 16)
-NavActiveBar.BackgroundColor3 = Theme().Bright
-NavActiveBar.BorderSizePixel = 0
-NavActiveBar.ZIndex = 13
-NavActiveBar.Parent = NavActivePill
-AddCorner(NavActiveBar, 99)
+UI.NavActiveBar = Instance.new("Frame")
+UI.NavActiveBar.AnchorPoint = Vector2.new(0, 0.5)
+UI.NavActiveBar.Position = UDim2.new(0, 4, 0.5, 0)
+UI.NavActiveBar.Size = UDim2.fromOffset(3, 16)
+UI.NavActiveBar.BackgroundColor3 = Theme().Bright
+UI.NavActiveBar.BorderSizePixel = 0
+UI.NavActiveBar.ZIndex = 13
+UI.NavActiveBar.Parent = UI.NavActivePill
+AddCorner(UI.NavActiveBar, 99)
 
-local NavListFrame = Instance.new("Frame")
-NavListFrame.Size = UDim2.fromScale(1, 1)
-NavListFrame.BackgroundTransparency = 1
-NavListFrame.ZIndex = 13
-NavListFrame.Parent = NavHolder
+UI.NavListFrame = Instance.new("Frame")
+UI.NavListFrame.Size = UDim2.fromScale(1, 1)
+UI.NavListFrame.BackgroundTransparency = 1
+UI.NavListFrame.ZIndex = 13
+UI.NavListFrame.Parent = NavHolder
 
 local NavLayout = Instance.new("UIListLayout")
 NavLayout.Padding = UDim.new(0, 4)
 NavLayout.SortOrder = Enum.SortOrder.LayoutOrder
-NavLayout.Parent = NavListFrame
+NavLayout.Parent = UI.NavListFrame
 
 local UserCard = Instance.new("Frame")
 UserCard.AnchorPoint = Vector2.new(0, 1)
@@ -2080,32 +2088,32 @@ UserCard.ZIndex = 12
 UserCard.Parent = Sidebar
 ApplyLiquidGlass(UserCard, 0.18, 11, false, "persistent")
 
-local AvatarBadge = Instance.new("Frame")
-AvatarBadge.Position = UDim2.fromOffset(8, 8)
-AvatarBadge.Size = UDim2.fromOffset(30, 30)
-AvatarBadge.BackgroundColor3 = Theme().Dark
-AvatarBadge.BorderSizePixel = 0
-AvatarBadge.ZIndex = 13
-AvatarBadge.Parent = UserCard
-AddCorner(AvatarBadge, 99)
+UI.AvatarBadge = Instance.new("Frame")
+UI.AvatarBadge.Position = UDim2.fromOffset(8, 8)
+UI.AvatarBadge.Size = UDim2.fromOffset(30, 30)
+UI.AvatarBadge.BackgroundColor3 = Theme().Dark
+UI.AvatarBadge.BorderSizePixel = 0
+UI.AvatarBadge.ZIndex = 13
+UI.AvatarBadge.Parent = UserCard
+AddCorner(UI.AvatarBadge, 99)
 
-local AvatarMonogram = Instance.new("TextLabel")
-AvatarMonogram.Size = UDim2.fromScale(1, 1)
-AvatarMonogram.BackgroundTransparency = 1
-AvatarMonogram.Font = Enum.Font.GothamBlack
-AvatarMonogram.TextSize = 13
-AvatarMonogram.TextColor3 = Theme().Bright
-AvatarMonogram.Text = string.upper(string.sub(LocalPlayer.DisplayName, 1, 1))
-AvatarMonogram.ZIndex = 13
-AvatarMonogram.Parent = AvatarBadge
+UI.AvatarMonogram = Instance.new("TextLabel")
+UI.AvatarMonogram.Size = UDim2.fromScale(1, 1)
+UI.AvatarMonogram.BackgroundTransparency = 1
+UI.AvatarMonogram.Font = Enum.Font.GothamBlack
+UI.AvatarMonogram.TextSize = 13
+UI.AvatarMonogram.TextColor3 = Theme().Bright
+UI.AvatarMonogram.Text = string.upper(string.sub(LocalPlayer.DisplayName, 1, 1))
+UI.AvatarMonogram.ZIndex = 13
+UI.AvatarMonogram.Parent = UI.AvatarBadge
 
-local AvatarImg = Instance.new("ImageLabel")
-AvatarImg.Size = UDim2.fromScale(1, 1)
-AvatarImg.BackgroundTransparency = 1
-AvatarImg.BorderSizePixel = 0
-AvatarImg.ZIndex = 14
-AvatarImg.Parent = AvatarBadge
-AddCorner(AvatarImg, 99)
+UI.AvatarImg = Instance.new("ImageLabel")
+UI.AvatarImg.Size = UDim2.fromScale(1, 1)
+UI.AvatarImg.BackgroundTransparency = 1
+UI.AvatarImg.BorderSizePixel = 0
+UI.AvatarImg.ZIndex = 14
+UI.AvatarImg.Parent = UI.AvatarBadge
+AddCorner(UI.AvatarImg, 99)
 
 local AvatarStatus = Instance.new("Frame")
 AvatarStatus.AnchorPoint = Vector2.new(1, 1)
@@ -2114,7 +2122,7 @@ AvatarStatus.Size = UDim2.fromOffset(8, 8)
 AvatarStatus.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
 AvatarStatus.BorderSizePixel = 0
 AvatarStatus.ZIndex = 15
-AvatarStatus.Parent = AvatarBadge
+AvatarStatus.Parent = UI.AvatarBadge
 AddCorner(AvatarStatus, 99)
 local avSt = Instance.new("UIStroke")
 avSt.Thickness = 1.5
@@ -2122,9 +2130,9 @@ avSt.Color = Glass.CardBg
 avSt.Parent = AvatarStatus
 
 local avatarLoadedConn
-avatarLoadedConn = Track(AvatarImg:GetPropertyChangedSignal("IsLoaded"):Connect(function()
-	if AvatarImg.IsLoaded then
-		AvatarMonogram.Visible = false
+avatarLoadedConn = Track(UI.AvatarImg:GetPropertyChangedSignal("IsLoaded"):Connect(function()
+	if UI.AvatarImg.IsLoaded then
+		UI.AvatarMonogram.Visible = false
 		if avatarLoadedConn and avatarLoadedConn.Connected then
 			avatarLoadedConn:Disconnect()
 		end
@@ -2137,11 +2145,11 @@ task.spawn(function()
 			return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
 		end)
 		if State.Unloaded then return end
-		if ok and img and img ~= "" and AvatarImg and AvatarImg.Parent then
+		if ok and img and img ~= "" and UI.AvatarImg and UI.AvatarImg.Parent then
 			State.AvatarCache[LocalPlayer.UserId] = img
-			AvatarImg.Image = img
-			if AvatarImg.IsLoaded then
-				AvatarMonogram.Visible = false
+			UI.AvatarImg.Image = img
+			if UI.AvatarImg.IsLoaded then
+				UI.AvatarMonogram.Visible = false
 			end
 			break
 		end
@@ -2181,87 +2189,87 @@ MainArea.Position = UDim2.fromOffset(206, 0)
 MainArea.Size = UDim2.new(1, -206, 1, 0)
 MainArea.BackgroundTransparency = 1
 MainArea.ZIndex = 11
-MainArea.Parent = MainWindow
+MainArea.Parent = UI.MainWindow
 
 local TopHeader = Instance.new("Frame")
 TopHeader.Size = UDim2.new(1, 0, 0, 74)
 TopHeader.BackgroundTransparency = 1
 TopHeader.ZIndex = 12
 TopHeader.Parent = MainArea
-MakeDraggable(TopHeader, WindowHolder)
+MakeDraggable(TopHeader, UI.WindowHolder)
 
-local CategoryHeaderLbl = Instance.new("TextLabel")
-CategoryHeaderLbl.Position = UDim2.fromOffset(14, 14)
-CategoryHeaderLbl.Size = UDim2.fromOffset(210, 28)
-CategoryHeaderLbl.BackgroundTransparency = 1
-CategoryHeaderLbl.Font = Enum.Font.GothamBold
-CategoryHeaderLbl.TextSize = 22
-CategoryHeaderLbl.TextColor3 = Glass.TextPrimary
-CategoryHeaderLbl.TextXAlignment = Enum.TextXAlignment.Left
-CategoryHeaderLbl.TextTruncate = Enum.TextTruncate.AtEnd
-CategoryHeaderLbl.Text = L().Categories.Combat
-CategoryHeaderLbl.ZIndex = 12
-CategoryHeaderLbl.Parent = TopHeader
+UI.CategoryHeaderLbl = Instance.new("TextLabel")
+UI.CategoryHeaderLbl.Position = UDim2.fromOffset(14, 14)
+UI.CategoryHeaderLbl.Size = UDim2.fromOffset(210, 28)
+UI.CategoryHeaderLbl.BackgroundTransparency = 1
+UI.CategoryHeaderLbl.Font = Enum.Font.GothamBold
+UI.CategoryHeaderLbl.TextSize = 22
+UI.CategoryHeaderLbl.TextColor3 = Glass.TextPrimary
+UI.CategoryHeaderLbl.TextXAlignment = Enum.TextXAlignment.Left
+UI.CategoryHeaderLbl.TextTruncate = Enum.TextTruncate.AtEnd
+UI.CategoryHeaderLbl.Text = L().Categories.Combat
+UI.CategoryHeaderLbl.ZIndex = 12
+UI.CategoryHeaderLbl.Parent = TopHeader
 
-local ModuleCountLbl = Instance.new("TextLabel")
-ModuleCountLbl.Position = UDim2.fromOffset(14, 43)
-ModuleCountLbl.Size = UDim2.fromOffset(235, 16)
-ModuleCountLbl.BackgroundTransparency = 1
-ModuleCountLbl.Font = Enum.Font.Gotham
-ModuleCountLbl.TextSize = 11
-ModuleCountLbl.TextColor3 = Glass.TextSecondary
-ModuleCountLbl.TextXAlignment = Enum.TextXAlignment.Left
-ModuleCountLbl.TextTruncate = Enum.TextTruncate.AtEnd
-ModuleCountLbl.Text = ""
-ModuleCountLbl.ZIndex = 12
-ModuleCountLbl.Parent = TopHeader
+UI.ModuleCountLbl = Instance.new("TextLabel")
+UI.ModuleCountLbl.Position = UDim2.fromOffset(14, 43)
+UI.ModuleCountLbl.Size = UDim2.fromOffset(235, 16)
+UI.ModuleCountLbl.BackgroundTransparency = 1
+UI.ModuleCountLbl.Font = Enum.Font.Gotham
+UI.ModuleCountLbl.TextSize = 11
+UI.ModuleCountLbl.TextColor3 = Glass.TextSecondary
+UI.ModuleCountLbl.TextXAlignment = Enum.TextXAlignment.Left
+UI.ModuleCountLbl.TextTruncate = Enum.TextTruncate.AtEnd
+UI.ModuleCountLbl.Text = ""
+UI.ModuleCountLbl.ZIndex = 12
+UI.ModuleCountLbl.Parent = TopHeader
 
-local LangPill = Instance.new("TextButton")
-LangPill.AnchorPoint = Vector2.new(1, 0.5)
-LangPill.Position = UDim2.new(1, -296, 0.5, -2)
-LangPill.Size = UDim2.fromOffset(44, 30)
-LangPill.BackgroundColor3 = Glass.PillBg
-LangPill.AutoButtonColor = false
-LangPill.Font = Enum.Font.GothamBold
-LangPill.TextSize = 11
-LangPill.TextColor3 = Theme().Bright
-LangPill.Text = State.Lang
-LangPill.ZIndex = 12
-LangPill.Parent = TopHeader
-ApplyLiquidGlass(LangPill, 0.16, 99, false, "persistent")
+UI.LangPill = Instance.new("TextButton")
+UI.LangPill.AnchorPoint = Vector2.new(1, 0.5)
+UI.LangPill.Position = UDim2.new(1, -296, 0.5, -2)
+UI.LangPill.Size = UDim2.fromOffset(44, 30)
+UI.LangPill.BackgroundColor3 = Glass.PillBg
+UI.LangPill.AutoButtonColor = false
+UI.LangPill.Font = Enum.Font.GothamBold
+UI.LangPill.TextSize = 11
+UI.LangPill.TextColor3 = Theme().Bright
+UI.LangPill.Text = State.Lang
+UI.LangPill.ZIndex = 12
+UI.LangPill.Parent = TopHeader
+ApplyLiquidGlass(UI.LangPill, 0.16, 99, false, "persistent")
 
-local ThemePill = Instance.new("TextButton")
-ThemePill.AnchorPoint = Vector2.new(1, 0.5)
-ThemePill.Position = UDim2.new(1, -166, 0.5, -2)
-ThemePill.Size = UDim2.fromOffset(124, 30)
-ThemePill.BackgroundColor3 = Glass.PillBg
-ThemePill.AutoButtonColor = false
-ThemePill.Text = ""
-ThemePill.ZIndex = 12
-ThemePill.Parent = TopHeader
-ApplyLiquidGlass(ThemePill, 0.16, 99, false, "persistent")
+UI.ThemePill = Instance.new("TextButton")
+UI.ThemePill.AnchorPoint = Vector2.new(1, 0.5)
+UI.ThemePill.Position = UDim2.new(1, -166, 0.5, -2)
+UI.ThemePill.Size = UDim2.fromOffset(124, 30)
+UI.ThemePill.BackgroundColor3 = Glass.PillBg
+UI.ThemePill.AutoButtonColor = false
+UI.ThemePill.Text = ""
+UI.ThemePill.ZIndex = 12
+UI.ThemePill.Parent = TopHeader
+ApplyLiquidGlass(UI.ThemePill, 0.16, 99, false, "persistent")
 
-local ThemeDot = Instance.new("Frame")
-ThemeDot.Position = UDim2.fromOffset(11, 11)
-ThemeDot.Size = UDim2.fromOffset(8, 8)
-ThemeDot.BackgroundColor3 = Theme().Bright
-ThemeDot.BorderSizePixel = 0
-ThemeDot.ZIndex = 13
-ThemeDot.Parent = ThemePill
-AddCorner(ThemeDot, 99)
+UI.ThemeDot = Instance.new("Frame")
+UI.ThemeDot.Position = UDim2.fromOffset(11, 11)
+UI.ThemeDot.Size = UDim2.fromOffset(8, 8)
+UI.ThemeDot.BackgroundColor3 = Theme().Bright
+UI.ThemeDot.BorderSizePixel = 0
+UI.ThemeDot.ZIndex = 13
+UI.ThemeDot.Parent = UI.ThemePill
+AddCorner(UI.ThemeDot, 99)
 
-local ThemePillText = Instance.new("TextLabel")
-ThemePillText.Position = UDim2.fromOffset(24, 0)
-ThemePillText.Size = UDim2.new(1, -30, 1, 0)
-ThemePillText.BackgroundTransparency = 1
-ThemePillText.Font = Enum.Font.GothamMedium
-ThemePillText.TextSize = 11
-ThemePillText.TextColor3 = Glass.TextPrimary
-ThemePillText.TextXAlignment = Enum.TextXAlignment.Left
-ThemePillText.TextTruncate = Enum.TextTruncate.AtEnd
-ThemePillText.Text = L().ThemePrefix .. Theme().Short
-ThemePillText.ZIndex = 13
-ThemePillText.Parent = ThemePill
+UI.ThemePillText = Instance.new("TextLabel")
+UI.ThemePillText.Position = UDim2.fromOffset(24, 0)
+UI.ThemePillText.Size = UDim2.new(1, -30, 1, 0)
+UI.ThemePillText.BackgroundTransparency = 1
+UI.ThemePillText.Font = Enum.Font.GothamMedium
+UI.ThemePillText.TextSize = 11
+UI.ThemePillText.TextColor3 = Glass.TextPrimary
+UI.ThemePillText.TextXAlignment = Enum.TextXAlignment.Left
+UI.ThemePillText.TextTruncate = Enum.TextTruncate.AtEnd
+UI.ThemePillText.Text = L().ThemePrefix .. Theme().Short
+UI.ThemePillText.ZIndex = 13
+UI.ThemePillText.Parent = UI.ThemePill
 
 local SearchPill = Instance.new("Frame")
 SearchPill.AnchorPoint = Vector2.new(1, 0.5)
@@ -2270,7 +2278,7 @@ SearchPill.Size = UDim2.fromOffset(144, 30)
 SearchPill.BackgroundColor3 = Glass.PillBg
 SearchPill.ZIndex = 12
 SearchPill.Parent = TopHeader
-local SearchStroke = ApplyLiquidGlass(SearchPill, 0.16, 99, false, "persistent")
+UI.SearchStroke = ApplyLiquidGlass(SearchPill, 0.16, 99, false, "persistent")
 
 -- Vector magnifying glass icon inside SearchPill
 local SearchGlass = Instance.new("Frame")
@@ -2280,34 +2288,34 @@ SearchGlass.BackgroundTransparency = 1
 SearchGlass.ZIndex = 13
 SearchGlass.Parent = SearchPill
 AddCorner(SearchGlass, 99)
-local sgStroke = Instance.new("UIStroke")
-sgStroke.Thickness = 1.4
-sgStroke.Color = Glass.TextMuted
-sgStroke.Parent = SearchGlass
-local SearchHandle = Instance.new("Frame")
-SearchHandle.Position = UDim2.fromOffset(17, 17)
-SearchHandle.Size = UDim2.fromOffset(5, 1.5)
-SearchHandle.Rotation = 45
-SearchHandle.BackgroundColor3 = Glass.TextMuted
-SearchHandle.BorderSizePixel = 0
-SearchHandle.ZIndex = 13
-SearchHandle.Parent = SearchPill
-AddCorner(SearchHandle, 99)
+UI.SgStroke = Instance.new("UIStroke")
+UI.SgStroke.Thickness = 1.4
+UI.SgStroke.Color = Glass.TextMuted
+UI.SgStroke.Parent = SearchGlass
+UI.SearchHandle = Instance.new("Frame")
+UI.SearchHandle.Position = UDim2.fromOffset(17, 17)
+UI.SearchHandle.Size = UDim2.fromOffset(5, 1.5)
+UI.SearchHandle.Rotation = 45
+UI.SearchHandle.BackgroundColor3 = Glass.TextMuted
+UI.SearchHandle.BorderSizePixel = 0
+UI.SearchHandle.ZIndex = 13
+UI.SearchHandle.Parent = SearchPill
+AddCorner(UI.SearchHandle, 99)
 
-local SearchBox = Instance.new("TextBox")
-SearchBox.Position = UDim2.fromOffset(25, 0)
-SearchBox.Size = UDim2.new(1, -68, 1, 0)
-SearchBox.BackgroundTransparency = 1
-SearchBox.Font = Enum.Font.Gotham
-SearchBox.TextSize = 11
-SearchBox.PlaceholderText = L().Search
-SearchBox.PlaceholderColor3 = Glass.TextMuted
-SearchBox.TextColor3 = Glass.TextPrimary
-SearchBox.TextXAlignment = Enum.TextXAlignment.Left
-SearchBox.ClearTextOnFocus = false
-SearchBox.Text = ""
-SearchBox.ZIndex = 13
-SearchBox.Parent = SearchPill
+UI.SearchBox = Instance.new("TextBox")
+UI.SearchBox.Position = UDim2.fromOffset(25, 0)
+UI.SearchBox.Size = UDim2.new(1, -68, 1, 0)
+UI.SearchBox.BackgroundTransparency = 1
+UI.SearchBox.Font = Enum.Font.Gotham
+UI.SearchBox.TextSize = 11
+UI.SearchBox.PlaceholderText = L().Search
+UI.SearchBox.PlaceholderColor3 = Glass.TextMuted
+UI.SearchBox.TextColor3 = Glass.TextPrimary
+UI.SearchBox.TextXAlignment = Enum.TextXAlignment.Left
+UI.SearchBox.ClearTextOnFocus = false
+UI.SearchBox.Text = ""
+UI.SearchBox.ZIndex = 13
+UI.SearchBox.Parent = SearchPill
 
 local CtrlFBadge = Instance.new("TextLabel")
 CtrlFBadge.AnchorPoint = Vector2.new(1, 0.5)
@@ -2323,65 +2331,63 @@ CtrlFBadge.ZIndex = 13
 CtrlFBadge.Parent = SearchPill
 AddCorner(CtrlFBadge, 4)
 
-local CardsScroll = Instance.new("ScrollingFrame")
-CardsScroll.Position = UDim2.fromOffset(12, 74)
-CardsScroll.Size = UDim2.new(1, -24, 1, -86)
-CardsScroll.BackgroundTransparency = 1
-CardsScroll.BorderSizePixel = 0
-CardsScroll.ScrollBarThickness = 3
-CardsScroll.ScrollBarImageColor3 = Theme().Accent
-CardsScroll.ScrollBarImageTransparency = 0.35
-CardsScroll.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
-CardsScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-CardsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-CardsScroll.ClipsDescendants = true
-CardsScroll.ZIndex = 12
-CardsScroll.Parent = MainArea
-AddPadding(CardsScroll, 2, 2, 8, 12)
+UI.CardsScroll = Instance.new("ScrollingFrame")
+UI.CardsScroll.Position = UDim2.fromOffset(12, 74)
+UI.CardsScroll.Size = UDim2.new(1, -24, 1, -86)
+UI.CardsScroll.BackgroundTransparency = 1
+UI.CardsScroll.BorderSizePixel = 0
+UI.CardsScroll.ScrollBarThickness = 3
+UI.CardsScroll.ScrollBarImageColor3 = Theme().Accent
+UI.CardsScroll.ScrollBarImageTransparency = 0.35
+UI.CardsScroll.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+UI.CardsScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+UI.CardsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+UI.CardsScroll.ClipsDescendants = true
+UI.CardsScroll.ZIndex = 12
+UI.CardsScroll.Parent = MainArea
+AddPadding(UI.CardsScroll, 2, 2, 8, 12)
 
 local ColumnsContainer = Instance.new("Frame")
 ColumnsContainer.Size = UDim2.new(1, 0, 0, 0)
 ColumnsContainer.AutomaticSize = Enum.AutomaticSize.Y
 ColumnsContainer.BackgroundTransparency = 1
 ColumnsContainer.ZIndex = 12
-ColumnsContainer.Parent = CardsScroll
+ColumnsContainer.Parent = UI.CardsScroll
 
-local LeftCol = Instance.new("Frame")
-LeftCol.Position = UDim2.fromOffset(0, 0)
-LeftCol.Size = UDim2.new(0.5, -6, 0, 0)
-LeftCol.AutomaticSize = Enum.AutomaticSize.Y
-LeftCol.BackgroundTransparency = 1
-LeftCol.ZIndex = 12
-LeftCol.Parent = ColumnsContainer
+UI.LeftCol = Instance.new("Frame")
+UI.LeftCol.Position = UDim2.fromOffset(0, 0)
+UI.LeftCol.Size = UDim2.new(0.5, -6, 0, 0)
+UI.LeftCol.AutomaticSize = Enum.AutomaticSize.Y
+UI.LeftCol.BackgroundTransparency = 1
+UI.LeftCol.ZIndex = 12
+UI.LeftCol.Parent = ColumnsContainer
 
 local LeftLayout = Instance.new("UIListLayout")
 LeftLayout.Padding = UDim.new(0, 10)
 LeftLayout.SortOrder = Enum.SortOrder.LayoutOrder
-LeftLayout.Parent = LeftCol
+LeftLayout.Parent = UI.LeftCol
 
-local RightCol = Instance.new("Frame")
-RightCol.AnchorPoint = Vector2.new(1, 0)
-RightCol.Position = UDim2.fromScale(1, 0)
-RightCol.Size = UDim2.new(0.5, -6, 0, 0)
-RightCol.AutomaticSize = Enum.AutomaticSize.Y
-RightCol.BackgroundTransparency = 1
-RightCol.ZIndex = 12
-RightCol.Parent = ColumnsContainer
+UI.RightCol = Instance.new("Frame")
+UI.RightCol.AnchorPoint = Vector2.new(1, 0)
+UI.RightCol.Position = UDim2.fromScale(1, 0)
+UI.RightCol.Size = UDim2.new(0.5, -6, 0, 0)
+UI.RightCol.AutomaticSize = Enum.AutomaticSize.Y
+UI.RightCol.BackgroundTransparency = 1
+UI.RightCol.ZIndex = 12
+UI.RightCol.Parent = ColumnsContainer
 
 local RightLayout = Instance.new("UIListLayout")
 RightLayout.Padding = UDim.new(0, 10)
 RightLayout.SortOrder = Enum.SortOrder.LayoutOrder
-RightLayout.Parent = RightCol
+RightLayout.Parent = UI.RightCol
+end
 
 -- ==========================================
 -- 7. CONFIG PERSISTENCE + CACHED CARD POOL + THEMING + I18N
 -- ==========================================
-local NavButtons, CardCache = {}, {}
-local RenderCards, Unload, ApplyLanguage, ApplyTheme, ToggleModule, SyncRuntimeSetting
+Cfg.ClipPrefix = "HUNTERDLS_CFG:"
 
-local CLIP_PREFIX = "HUNTERDLS_CFG:"
-
-local function GetMemoryBank()
+function Cfg.GetMemoryBank()
 	local okEnv, env = false, nil
 	if typeof(getgenv) == "function" then
 		okEnv, env = pcall(getgenv)
@@ -2394,7 +2400,7 @@ local function GetMemoryBank()
 	return rootTbl.HunterDLS_ConfigBank
 end
 
-local function WriteDiskFile(relName, payload)
+function Cfg.WriteDiskFile(relName, payload)
 	if typeof(writefile) ~= "function" then
 		State.DiskWritable = false
 		return false
@@ -2403,18 +2409,18 @@ local function WriteDiskFile(relName, payload)
 	if typeof(makefolder) == "function" then
 		local okF, isF = false, false
 		if typeof(isfolder) == "function" then
-			okF, isF = pcall(isfolder, CONFIG_FOLDER)
+			okF, isF = pcall(isfolder, Cfg.Folder)
 		end
 		if not (okF and isF) then
-			pcall(makefolder, CONFIG_FOLDER)
+			pcall(makefolder, Cfg.Folder)
 			if typeof(isfolder) == "function" then
-				okF, isF = pcall(isfolder, CONFIG_FOLDER)
+				okF, isF = pcall(isfolder, Cfg.Folder)
 			else
 				okF, isF = true, true
 			end
 		end
 		if okF and isF then
-			table.insert(tried, CONFIG_FOLDER .. "/" .. relName)
+			table.insert(tried, Cfg.Folder .. "/" .. relName)
 		end
 	end
 	table.insert(tried, relName)
@@ -2438,7 +2444,7 @@ local function WriteDiskFile(relName, payload)
 	return false
 end
 
-local function TryReadDisk(path)
+function Cfg.TryReadDisk(path)
 	if typeof(readfile) ~= "function" then return nil end
 	if typeof(isfile) == "function" then
 		local okE, exists = pcall(isfile, path)
@@ -2451,11 +2457,11 @@ local function TryReadDisk(path)
 	return nil
 end
 
-local function DecodeConfigPayload(raw)
+function Cfg.DecodeConfigPayload(raw)
 	if type(raw) ~= "string" or #raw < 2 then return nil, nil end
 	local clean = raw:match("^%s*(.-)%s*$") or raw
-	if string.sub(clean, 1, #CLIP_PREFIX) == CLIP_PREFIX then
-		clean = string.sub(clean, #CLIP_PREFIX + 1)
+	if string.sub(clean, 1, #Cfg.ClipPrefix) == Cfg.ClipPrefix then
+		clean = string.sub(clean, #Cfg.ClipPrefix + 1)
 	end
 	local okDec, cfg = pcall(function()
 		return HttpService:JSONDecode(clean)
@@ -2467,8 +2473,8 @@ local function DecodeConfigPayload(raw)
 	return cfg, clean
 end
 
-local function IsPersonalOwnerMatch(cfg)
-	if type(cfg.OwnerUserId) == "number" and cfg.OwnerUserId ~= CONFIG_USER_ID then
+function Cfg.IsPersonalOwnerMatch(cfg)
+	if type(cfg.OwnerUserId) == "number" and cfg.OwnerUserId ~= Cfg.UserId then
 		return false
 	end
 	if type(cfg.OwnerName) == "string" and cfg.OwnerName ~= "" and string.lower(cfg.OwnerName) ~= string.lower(LocalPlayer.Name) then
@@ -2477,7 +2483,7 @@ local function IsPersonalOwnerMatch(cfg)
 	return true
 end
 
-local function IsNewerConfig(a, b)
+function Cfg.IsNewerConfig(a, b)
 	if not b then return true end
 	local tA, tB = tonumber(a.SavedAt) or 0, tonumber(b.SavedAt) or 0
 	if tA ~= tB then return tA > tB end
@@ -2485,7 +2491,7 @@ local function IsNewerConfig(a, b)
 	return sA > sB
 end
 
-local function ValidateSettingValue(s, val)
+function Cfg.ValidateSettingValue(s, val)
 	if s.Type == "Toggle" then
 		if type(val) == "boolean" then return val end
 	elseif s.Type == "Slider" then
@@ -2500,7 +2506,7 @@ local function ValidateSettingValue(s, val)
 	return s.Value
 end
 
-local function SerializeConfig(overrideSavedAt, overrideSeq)
+function Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 	local modsData = {}
 	for _, mod in ipairs(ModuleOrder) do
 		if not mod.IsAction then
@@ -2517,7 +2523,7 @@ local function SerializeConfig(overrideSavedAt, overrideSeq)
 	end
 
 	local hudData = {}
-	for k, frame in pairs(HUDWidgets) do
+	for k, frame in pairs(UI.HUDWidgets) do
 		local p = frame.Position
 		hudData[k] = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
 	end
@@ -2528,7 +2534,7 @@ local function SerializeConfig(overrideSavedAt, overrideSeq)
 		Version = 3,
 		SessionId = State.SessionId,
 		OwnerName = LocalPlayer.Name,
-		OwnerUserId = CONFIG_USER_ID,
+		OwnerUserId = Cfg.UserId,
 		SavedAt = nowTs,
 		WriteSeq = overrideSeq or State.WriteSeq,
 		Lang = State.Lang,
@@ -2538,31 +2544,31 @@ local function SerializeConfig(overrideSavedAt, overrideSeq)
 	}
 end
 
-local function SaveConfig(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
+function Cfg.Save(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
 	if State.Unloaded then return false end
-	local cfgObj = SerializeConfig(overrideSavedAt, overrideSeq)
+	local cfgObj = Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 	local ok, json = pcall(function()
 		return HttpService:JSONEncode(cfgObj)
 	end)
 	if not ok or not json then return false end
 
 	pcall(function()
-		LocalPlayer:SetAttribute(CONFIG_ATTR, json)
+		LocalPlayer:SetAttribute(Cfg.Attr, json)
 	end)
-	local bank = GetMemoryBank()
+	local bank = Cfg.GetMemoryBank()
 	if bank then
-		bank[CONFIG_FILE] = json
+		bank[Cfg.File] = json
 	end
-	local diskOk = WriteDiskFile(CONFIG_FILE, json)
+	local diskOk = Cfg.WriteDiskFile(Cfg.File, json)
 
 	if not skipSharedWrite and GetSetting("ConfigManager", "SharedSync") then
 		pcall(function()
-			LocalPlayer:SetAttribute(CONFIG_SHARED_ATTR, json)
+			LocalPlayer:SetAttribute(Cfg.SharedAttr, json)
 		end)
 		if bank then
-			bank[CONFIG_SHARED_FILE] = json
+			bank[Cfg.SharedFile] = json
 		end
-		WriteDiskFile(CONFIG_SHARED_FILE, json)
+		Cfg.WriteDiskFile(Cfg.SharedFile, json)
 	end
 
 	State.LastSavedAt = cfgObj.SavedAt
@@ -2572,53 +2578,53 @@ local function SaveConfig(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
 
 	if not silent then
 		if typeof(writefile) == "function" and not diskOk then
-			PushNotification("Config", L().ConfigSavedMemory, false)
+			UI.PushNotification("Config", L().ConfigSavedMemory, false)
 		else
-			PushNotification("Config", L().ConfigSaved, true)
+			UI.PushNotification("Config", L().ConfigSaved, true)
 		end
 	end
 	return true
 end
 
-ScheduleAutoSave = function(immediate)
+Cfg.ScheduleAutoSave = function(immediate)
 	State.ConfigDirty = true
 	if State.Unloaded or State.IsLoadingConfig or not GetSetting("ConfigManager", "AutoSave") then return end
 	State.AutoSaveSerial += 1
 	if immediate then
-		SaveConfig(true)
+		Cfg.Save(true)
 		return
 	end
 	local serial = State.AutoSaveSerial
 	task.delay(0.25, function()
 		if not State.Unloaded and not State.IsLoadingConfig and State.AutoSaveSerial == serial and GetSetting("ConfigManager", "AutoSave") then
-			SaveConfig(true)
+			Cfg.Save(true)
 		end
 	end)
 end
 
-local function CollectCandidates(relName, attrName, requireOwner)
+function Cfg.CollectCandidates(relName, attrName, requireOwner)
 	local found = {}
-	local bank = GetMemoryBank()
+	local bank = Cfg.GetMemoryBank()
 	local sources = {
-		TryReadDisk(CONFIG_FOLDER .. "/" .. relName),
-		TryReadDisk(relName),
+		Cfg.TryReadDisk(Cfg.Folder .. "/" .. relName),
+		Cfg.TryReadDisk(relName),
 		bank and bank[relName] or nil,
 		attrName and LocalPlayer:GetAttribute(attrName) or nil,
 	}
 	for _, raw in ipairs(sources) do
-		local cfg, cleanRaw = DecodeConfigPayload(raw)
-		if cfg and (not requireOwner or IsPersonalOwnerMatch(cfg)) then
+		local cfg, cleanRaw = Cfg.DecodeConfigPayload(raw)
+		if cfg and (not requireOwner or Cfg.IsPersonalOwnerMatch(cfg)) then
 			table.insert(found, { Cfg = cfg, Raw = cleanRaw })
 		end
 	end
 	return found
 end
 
-local function PickBestCandidate(respectCurrentSharedSetting)
-	local personalList = CollectCandidates(CONFIG_FILE, CONFIG_ATTR, true)
+function Cfg.PickBestCandidate(respectCurrentSharedSetting)
+	local personalList = Cfg.CollectCandidates(Cfg.File, Cfg.Attr, true)
 	local bestPersonal = nil
 	for _, item in ipairs(personalList) do
-		if not bestPersonal or IsNewerConfig(item.Cfg, bestPersonal.Cfg) then
+		if not bestPersonal or Cfg.IsNewerConfig(item.Cfg, bestPersonal.Cfg) then
 			bestPersonal = item
 		end
 	end
@@ -2635,16 +2641,16 @@ local function PickBestCandidate(respectCurrentSharedSetting)
 
 	local bestShared = nil
 	if allowShared then
-		local sharedList = CollectCandidates(CONFIG_SHARED_FILE, CONFIG_SHARED_ATTR, false)
+		local sharedList = Cfg.CollectCandidates(Cfg.SharedFile, Cfg.SharedAttr, false)
 		for _, item in ipairs(sharedList) do
-			if not bestShared or IsNewerConfig(item.Cfg, bestShared.Cfg) then
+			if not bestShared or Cfg.IsNewerConfig(item.Cfg, bestShared.Cfg) then
 				bestShared = item
 			end
 		end
 	end
 
 	if bestPersonal and bestShared then
-		if IsNewerConfig(bestShared.Cfg, bestPersonal.Cfg) then
+		if Cfg.IsNewerConfig(bestShared.Cfg, bestPersonal.Cfg) then
 			return bestShared, true
 		end
 		return bestPersonal, false
@@ -2654,17 +2660,17 @@ local function PickBestCandidate(respectCurrentSharedSetting)
 		return bestShared, true
 	end
 
-	local legacyList = CollectCandidates(CONFIG_LEGACY_FILE, nil, true)
+	local legacyList = Cfg.CollectCandidates(Cfg.LegacyFile, nil, true)
 	local bestLegacy = nil
 	for _, item in ipairs(legacyList) do
-		if not bestLegacy or IsNewerConfig(item.Cfg, bestLegacy.Cfg) then
+		if not bestLegacy or Cfg.IsNewerConfig(item.Cfg, bestLegacy.Cfg) then
 			bestLegacy = item
 		end
 	end
 	return bestLegacy, bestLegacy ~= nil
 end
 
-local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
+function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 	if State.Unloaded or type(cfg) ~= "table" then return false end
 	State.IsLoadingConfig = true
 
@@ -2689,10 +2695,10 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 		end
 
 		if type(cfg.HUD) == "table" then
-			local vpReady = ScreenGui and ScreenGui.AbsoluteSize.X >= 300 and ScreenGui.AbsoluteSize.Y >= 200
+			local vpReady = UI.ScreenGui and UI.ScreenGui.AbsoluteSize.X >= 300 and UI.ScreenGui.AbsoluteSize.Y >= 200
 			State.PendingHudPositions = (not vpReady) and {} or nil
 			for k, arr in pairs(cfg.HUD) do
-				local frame = HUDWidgets[k]
+				local frame = UI.HUDWidgets[k]
 				if frame and type(arr) == "table" and #arr == 4
 					and type(arr[1]) == "number" and type(arr[2]) == "number"
 					and type(arr[3]) == "number" and type(arr[4]) == "number" then
@@ -2715,7 +2721,7 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 						for _, s in ipairs(mod.Settings) do
 							local savedV = mCfg.Settings[s.Key]
 							if savedV ~= nil then
-								s.Value = ValidateSettingValue(s, savedV)
+								s.Value = Cfg.ValidateSettingValue(s, savedV)
 							end
 						end
 					end
@@ -2729,7 +2735,7 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 						mod.Keybind = nil
 					end
 					if type(mCfg.Enabled) == "boolean" and not mod.HideToggle and not mod.IsAction then
-						ToggleModule(mod.Id, mCfg.Enabled, true)
+						UI.ToggleModule(mod.Id, mCfg.Enabled, true)
 					end
 				end
 			end
@@ -2744,7 +2750,7 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 
 		for _, mod in ipairs(ModuleOrder) do
 			for _, s in ipairs(mod.Settings) do
-				SyncRuntimeSetting(mod, s, true, true)
+				UI.SyncRuntimeSetting(mod, s, true, true)
 			end
 		end
 	end)
@@ -2752,7 +2758,7 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 	State.IsLoadingConfig = false
 	if not okApply then return false end
 
-	for _, entry in pairs(CardCache) do
+	for _, entry in pairs(UI.CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
 		if entry.BindBtn then
 			local m = Modules[entry.ModId]
@@ -2763,9 +2769,9 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 		end
 	end
 
-	ApplyLanguage()
-	ApplyTheme()
-	RefreshArrayList()
+	UI.ApplyLanguage()
+	UI.ApplyTheme()
+	UI.RefreshArrayList()
 
 	State.LastSavedAt = cfg.SavedAt or os.time()
 	State.LastWriteSeq = tonumber(cfg.WriteSeq) or 0
@@ -2774,69 +2780,69 @@ local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
 	State.ConfigDirty = false
 
 	if fromLiveSync then
-		SaveConfig(true, true, cfg.SavedAt, cfg.WriteSeq)
+		Cfg.Save(true, true, cfg.SavedAt, cfg.WriteSeq)
 	end
 
 	if not silent then
-		PushNotification("Config", L().ConfigLoaded, true)
+		UI.PushNotification("Config", L().ConfigLoaded, true)
 	end
 	return true
 end
 
-local function LoadConfig(silent, respectSharedFlag)
+function Cfg.Load(silent, respectSharedFlag)
 	if State.Unloaded then return false end
-	local best, wasFromSharedOrLegacy = PickBestCandidate(respectSharedFlag)
+	local best, wasFromSharedOrLegacy = Cfg.PickBestCandidate(respectSharedFlag)
 	if not best then
-		if not silent then PushNotification("Config", L().ConfigMissing, false) end
+		if not silent then UI.PushNotification("Config", L().ConfigMissing, false) end
 		return false
 	end
-	return ApplyConfigTable(best.Cfg, best.Raw, silent, wasFromSharedOrLegacy)
+	return Cfg.ApplyTable(best.Cfg, best.Raw, silent, wasFromSharedOrLegacy)
 end
 
-local function ExportConfigToClipboard()
+function Cfg.ExportClipboard()
 	local copyFn = (typeof(setclipboard) == "function" and setclipboard) or (typeof(toclipboard) == "function" and toclipboard)
 	if not copyFn then
-		PushNotification("Config", L().ConfigClipUnsupported, false)
+		UI.PushNotification("Config", L().ConfigClipUnsupported, false)
 		return false
 	end
 	local ok, json = pcall(function()
-		return HttpService:JSONEncode(SerializeConfig())
+		return HttpService:JSONEncode(Cfg.SerializeConfig())
 	end)
 	if not ok or not json then return false end
-	local okCopy = pcall(copyFn, CLIP_PREFIX .. json)
+	local okCopy = pcall(copyFn, Cfg.ClipPrefix .. json)
 	if okCopy then
-		PushNotification("Config", L().ConfigCopied, true)
+		UI.PushNotification("Config", L().ConfigCopied, true)
 		return true
 	end
-	PushNotification("Config", L().ConfigClipUnsupported, false)
+	UI.PushNotification("Config", L().ConfigClipUnsupported, false)
 	return false
 end
 
-local function ImportConfigFromClipboard()
+function Cfg.ImportClipboard()
 	if typeof(getclipboard) ~= "function" then
-		PushNotification("Config", L().ConfigClipUnsupported, false)
+		UI.PushNotification("Config", L().ConfigClipUnsupported, false)
 		return false
 	end
 	local okRead, clipText = pcall(getclipboard)
 	if not okRead or type(clipText) ~= "string" then
-		PushNotification("Config", L().ConfigImportErr, false)
+		UI.PushNotification("Config", L().ConfigImportErr, false)
 		return false
 	end
-	local cfg, cleanRaw = DecodeConfigPayload(clipText)
+	local cfg, cleanRaw = Cfg.DecodeConfigPayload(clipText)
 	if not cfg then
-		PushNotification("Config", L().ConfigImportErr, false)
+		UI.PushNotification("Config", L().ConfigImportErr, false)
 		return false
 	end
-	if ApplyConfigTable(cfg, cleanRaw, true, false) then
-		SaveConfig(true)
-		PushNotification("Config", L().ConfigImported, true)
+	if Cfg.ApplyTable(cfg, cleanRaw, true, false) then
+		Cfg.Save(true)
+		UI.PushNotification("Config", L().ConfigImported, true)
 		return true
 	end
-	PushNotification("Config", L().ConfigImportErr, false)
+	UI.PushNotification("Config", L().ConfigImportErr, false)
 	return false
 end
 
-local function ResetAllConfig()
+function Cfg.ResetAll()
 	State.IsLoadingConfig = true
 	for _, mod in ipairs(ModuleOrder) do
 		for _, s in ipairs(mod.Settings) do
@@ -2844,19 +2850,19 @@ local function ResetAllConfig()
 		end
 		mod.Keybind = mod.DefaultKeybind
 		if not mod.IsAction and not mod.HideToggle then
-			ToggleModule(mod.Id, mod.DefaultEnabled, true)
+			UI.ToggleModule(mod.Id, mod.DefaultEnabled, true)
 		end
 	end
 	State.ThemeIndex = 1
 	State.Lang = "RU"
 	for _, mod in ipairs(ModuleOrder) do
 		for _, s in ipairs(mod.Settings) do
-			SyncRuntimeSetting(mod, s, true, true)
+			UI.SyncRuntimeSetting(mod, s, true, true)
 		end
 	end
 	State.IsLoadingConfig = false
 
-	for _, entry in pairs(CardCache) do
+	for _, entry in pairs(UI.CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
 		if entry.BindBtn then
 			local m = Modules[entry.ModId]
@@ -2866,14 +2872,14 @@ local function ResetAllConfig()
 			entry.BindBtn.Size = UDim2.fromOffset(math.clamp(math.ceil(bsz.X) + 16, 44, 76), 19)
 		end
 	end
-	ApplyLanguage()
-	ApplyTheme()
-	RefreshArrayList()
-	SaveConfig(true)
-	PushNotification("Config", L().ConfigResetAll, true)
+	UI.ApplyLanguage()
+	UI.ApplyTheme()
+	UI.RefreshArrayList()
+	Cfg.Save(true)
+	UI.PushNotification("Config", L().ConfigResetAll, true)
 end
 
-local function RestoreLighting()
+function Restore.Lighting()
 	if State.SavedLighting then
 		Lighting.Brightness = State.SavedLighting.Brightness
 		Lighting.ClockTime = State.SavedLighting.ClockTime
@@ -2884,21 +2890,21 @@ local function RestoreLighting()
 	end
 end
 
-local function RestoreFog()
+function Restore.Fog()
 	if State.SavedFogEnd ~= nil then
 		Lighting.FogEnd = State.SavedFogEnd
 		State.SavedFogEnd = nil
 	end
 end
 
-local function RestoreClockTime()
+function Restore.ClockTime()
 	if State.SavedClockTime ~= nil then
 		Lighting.ClockTime = State.SavedClockTime
 		State.SavedClockTime = nil
 	end
 end
 
-local function RestoreCameraMode()
+function Restore.CameraMode()
 	if State.SavedCamera then
 		LocalPlayer.CameraMode = State.SavedCamera.CameraMode
 		LocalPlayer.CameraMaxZoomDistance = State.SavedCamera.CameraMaxZoomDistance
@@ -2906,7 +2912,7 @@ local function RestoreCameraMode()
 	end
 end
 
-local function RestoreAutoRotate()
+function Spin.RestoreAutoRotate()
 	local hum = State.LocalHum
 	if hum and hum.Parent and State.SavedAutoRotate ~= nil then
 		hum.AutoRotate = State.SavedAutoRotate
@@ -2914,18 +2920,18 @@ local function RestoreAutoRotate()
 	State.SavedAutoRotate = nil
 end
 
-local function GetHorizontalYaw(vec)
+function Spin.GetHorizontalYaw(vec)
 	if not vec then return nil end
 	if vec.X * vec.X + vec.Z * vec.Z < 1e-6 then return nil end
 	return math.atan2(-vec.X, -vec.Z)
 end
 
-local function LerpAngle(a, b, alpha)
+function Spin.LerpAngle(a, b, alpha)
 	local diff = ((b - a + math.pi) % (math.pi * 2)) - math.pi
 	return a + diff * alpha
 end
 
-local function ApplyRootYaw(root, yaw)
+function Spin.ApplyRootYaw(root, yaw)
 	root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0)
 	local av = root.AssemblyAngularVelocity
 	if av.X ~= 0 or av.Y ~= 0 or av.Z ~= 0 then
@@ -2933,7 +2939,7 @@ local function ApplyRootYaw(root, yaw)
 	end
 end
 
-local function IsSpinUnsafe(hum)
+function Spin.IsUnsafe(hum)
 	if not hum or not hum.Parent or hum.Health <= 0 or hum.Sit then return true end
 	local st = hum:GetState()
 	return st == Enum.HumanoidStateType.Climbing
@@ -2942,7 +2948,7 @@ local function IsSpinUnsafe(hum)
 		or st == Enum.HumanoidStateType.FallingDown
 end
 
-local function IsSpinPaused(now)
+function Spin.IsPaused(now)
 	if not GetSetting("SpinBot", "PauseOnFire") then return false end
 	if not State.MenuOpen and not UserInputService:GetFocusedTextBox() and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 		return true
@@ -2950,12 +2956,12 @@ local function IsSpinPaused(now)
 	return (now - State.LastShot) < 0.14
 end
 
-local function ComputeDesiredNormalYaw(hum, dt)
-	local camYaw = Camera and GetHorizontalYaw(Camera.CFrame.LookVector) or nil
+function Spin.ComputeNormalYaw(hum, dt)
+	local camYaw = Camera and Spin.GetHorizontalYaw(Camera.CFrame.LookVector) or nil
 	local camDist = Camera and (Camera.CFrame.Position - Camera.Focus.Position).Magnitude or 99
 	local firstPerson = camDist < 1.5
 	local shiftLock = UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
-	local shooting = IsSpinPaused(os.clock())
+	local shooting = Spin.IsPaused(os.clock())
 	local aimLocked = Modules.AimAssist.Enabled and State.LockedTarget ~= nil
 
 	if (firstPerson or shiftLock or shooting or aimLocked) and camYaw then
@@ -2963,15 +2969,15 @@ local function ComputeDesiredNormalYaw(hum, dt)
 		return camYaw
 	end
 
-	local moveYaw = hum and GetHorizontalYaw(hum.MoveDirection) or nil
+	local moveYaw = hum and Spin.GetHorizontalYaw(hum.MoveDirection) or nil
 	if moveYaw then
 		local alpha = math.clamp((dt or 0.016) * 18, 0.18, 1)
-		State.SpinNormalYaw = LerpAngle(State.SpinNormalYaw, moveYaw, alpha)
+		State.SpinNormalYaw = Spin.LerpAngle(State.SpinNormalYaw, moveYaw, alpha)
 	end
 	return State.SpinNormalYaw
 end
 
-local function CleanupFlyConstraints()
+function Restore.FlyConstraints()
 	if State.FlyVelocity then
 		pcall(function() State.FlyVelocity:Destroy() end)
 		State.FlyVelocity = nil
@@ -2986,13 +2992,13 @@ local function CleanupFlyConstraints()
 	State.FlyHumanoid = nil
 end
 
-local function CleanupTrail()
+function Restore.Trail()
 	if State.TrailObj then pcall(function() State.TrailObj:Destroy() end); State.TrailObj = nil end
 	if State.TrailAtt0 then pcall(function() State.TrailAtt0:Destroy() end); State.TrailAtt0 = nil end
 	if State.TrailAtt1 then pcall(function() State.TrailAtt1:Destroy() end); State.TrailAtt1 = nil end
 end
 
-local function RestoreNoClip()
+function Restore.NoClip()
 	for part, orig in pairs(State.NoClipSavedCollide) do
 		if part and part.Parent and part:IsA("BasePart") then
 			part.CanCollide = orig
@@ -3001,52 +3007,52 @@ local function RestoreNoClip()
 	end
 end
 
-local function UpdateWorldAmbience()
+function Restore.WorldAmbience()
 	if not Modules.WorldAmbience.Enabled then
-		WorldCC.Enabled = false
-		RestoreClockTime()
+		UI.WorldCC.Enabled = false
+		Restore.ClockTime()
 		return
 	end
 	if State.SavedClockTime == nil then
 		State.SavedClockTime = Lighting.ClockTime
 	end
 	Lighting.ClockTime = GetSetting("WorldAmbience", "ClockTime") or 20
-	WorldCC.Enabled = true
-	WorldCC.Saturation = GetSetting("WorldAmbience", "Saturation") or 0.2
-	WorldCC.Contrast = GetSetting("WorldAmbience", "Contrast") or 0.1
+	UI.WorldCC.Enabled = true
+	UI.WorldCC.Saturation = GetSetting("WorldAmbience", "Saturation") or 0.2
+	UI.WorldCC.Contrast = GetSetting("WorldAmbience", "Contrast") or 0.1
 	local preset = GetSetting("WorldAmbience", "Preset") or "CyberBlue"
 	if preset == "CyberBlue" then
-		WorldCC.TintColor = Color3.fromRGB(220, 236, 255)
+		UI.WorldCC.TintColor = Color3.fromRGB(220, 236, 255)
 	elseif preset == "NightViolet" then
-		WorldCC.TintColor = Color3.fromRGB(234, 220, 255)
+		UI.WorldCC.TintColor = Color3.fromRGB(234, 220, 255)
 	elseif preset == "WarmSunset" then
-		WorldCC.TintColor = Color3.fromRGB(255, 234, 214)
+		UI.WorldCC.TintColor = Color3.fromRGB(255, 234, 214)
 	else
-		WorldCC.TintColor = Color3.fromRGB(255, 255, 255)
+		UI.WorldCC.TintColor = Color3.fromRGB(255, 255, 255)
 	end
 end
 
-ApplyTheme = function()
+UI.ApplyTheme = function()
 	if State.Unloaded then return end
 	local th = Theme()
 	local hex = string.format("#%02X%02X%02X", math.floor(th.Bright.R * 255), math.floor(th.Bright.G * 255), math.floor(th.Bright.B * 255))
-	LogoTitle.Text = string.format('Hunter<font color="%s">DLS</font>', hex)
-	BrandHex.SetColor(th.Accent)
-	WatermarkLogo.SetColor(th.Accent)
+	UI.LogoTitle.Text = string.format('Hunter<font color="%s">DLS</font>', hex)
+	UI.BrandHex.SetColor(th.Accent)
+	UI.WatermarkLogo.SetColor(th.Accent)
 
-	Tween(MeshWashTop, { BackgroundColor3 = th.Glow }, 0.24)
-	Tween(MeshWashBottom, { BackgroundColor3 = th.Bright }, 0.24)
-	Tween(ThemeDot, { BackgroundColor3 = th.Bright }, 0.20)
-	Tween(LangPill, { TextColor3 = th.Bright }, 0.20)
-	AvatarBadge.BackgroundColor3 = th.Dark
-	AvatarMonogram.TextColor3 = th.Bright
-	ThemePillText.Text = L().ThemePrefix .. th.Short
-	CardsScroll.ScrollBarImageColor3 = th.Accent
-	TargetHPFill.BackgroundColor3 = th.Bright
-	FOVCircle.BackgroundColor3 = th.Accent
-	FOVStroke.Color = th.Bright
-	Tween(NavActivePill, { BackgroundColor3 = th.Dark }, 0.20)
-	Tween(NavActiveBar, { BackgroundColor3 = th.Bright }, 0.20)
+	Tween(UI.MeshWashTop, { BackgroundColor3 = th.Glow }, 0.24)
+	Tween(UI.MeshWashBottom, { BackgroundColor3 = th.Bright }, 0.24)
+	Tween(UI.ThemeDot, { BackgroundColor3 = th.Bright }, 0.20)
+	Tween(UI.LangPill, { TextColor3 = th.Bright }, 0.20)
+	UI.AvatarBadge.BackgroundColor3 = th.Dark
+	UI.AvatarMonogram.TextColor3 = th.Bright
+	UI.ThemePillText.Text = L().ThemePrefix .. th.Short
+	UI.CardsScroll.ScrollBarImageColor3 = th.Accent
+	UI.TargetHPFill.BackgroundColor3 = th.Bright
+	UI.FOVCircle.BackgroundColor3 = th.Accent
+	UI.FOVStroke.Color = th.Bright
+	Tween(UI.NavActivePill, { BackgroundColor3 = th.Dark }, 0.20)
+	Tween(UI.NavActiveBar, { BackgroundColor3 = th.Bright }, 0.20)
 
 	PruneGlassBorders()
 	for _, gb in ipairs(State.GlassBorders) do
@@ -3055,13 +3061,13 @@ ApplyTheme = function()
 		end
 	end
 
-	for cat, nav in pairs(NavButtons) do
+	for cat, nav in pairs(UI.NavButtons) do
 		local active = (cat == State.ActiveCategory)
 		nav.Icon.SetColor(active and th.Bright or Glass.TextSecondary)
 		Tween(nav.Dot, { BackgroundColor3 = th.Bright }, 0.18)
 	end
 
-	for modId, vis in pairs(CardCache) do
+	for modId, vis in pairs(UI.CardCache) do
 		local mod = Modules[modId]
 		if mod and vis.Card then
 			vis.BorderEntry.IsAccent = mod.Enabled
@@ -3100,28 +3106,28 @@ ApplyTheme = function()
 		end
 	end
 
-	RefreshArrayList()
+	UI.RefreshArrayList()
 end
 
-local function GetSettingLabel(s)
+function UI.GetSettingLabel(s)
 	if State.Lang == "RU" and s.LabelRu then return s.LabelRu end
 	return s.Label
 end
 
-local function GetModuleDesc(mod)
+function UI.GetModuleDesc(mod)
 	if State.Lang == "RU" and mod.DescRu then return mod.DescRu end
 	return mod.Desc
 end
 
-ApplyLanguage = function()
+UI.ApplyLanguage = function()
 	if State.Unloaded then return end
 	local loc = L()
-	LangPill.Text = State.Lang
-	SearchBox.PlaceholderText = loc.Search
-	ThemePillText.Text = loc.ThemePrefix .. Theme().Short
-	RadarLbl.Text = loc.Radar
+	UI.LangPill.Text = State.Lang
+	UI.SearchBox.PlaceholderText = loc.Search
+	UI.ThemePillText.Text = loc.ThemePrefix .. Theme().Short
+	UI.RadarLbl.Text = loc.Radar
 
-	for catKey, nav in pairs(NavButtons) do
+	for catKey, nav in pairs(UI.NavButtons) do
 		nav.Label.Text = loc.Categories[catKey] or catKey
 	end
 	if Modules.LayoutMode then
@@ -3130,10 +3136,10 @@ ApplyLanguage = function()
 		end
 	end
 
-	for modId, entry in pairs(CardCache) do
+	for modId, entry in pairs(UI.CardCache) do
 		local mod = Modules[modId]
 		if mod then
-			entry.DescLbl.Text = GetModuleDesc(mod)
+			entry.DescLbl.Text = UI.GetModuleDesc(mod)
 			if entry.BindBtn and State.ListeningBindFor ~= modId then
 				entry.BindBtn.Text = mod.Keybind and mod.Keybind.Name or loc.None
 			end
@@ -3143,19 +3149,19 @@ ApplyLanguage = function()
 		end
 	end
 
-	RenderCards()
+	UI.RenderCards()
 end
 
-local function RefreshFOVCircle()
+function UI.RefreshFOVCircle()
 	local showPlayerFov = Modules.AimAssist and Modules.AimAssist.Enabled and GetSetting("AimAssist", "ShowFOV")
 	local showBotFov = Modules.BotAim and Modules.BotAim.Enabled and GetSetting("BotAim", "ShowFOV")
-	FOVCircle.Visible = (showPlayerFov or showBotFov) and true or false
+	UI.FOVCircle.Visible = (showPlayerFov or showBotFov) and true or false
 	local rad = showPlayerFov and (GetSetting("AimAssist", "FOV") or 180) or (GetSetting("BotAim", "FOV") or 240)
-	FOVCircle.Size = UDim2.fromOffset(rad * 2, rad * 2)
-	FOVCircle.BackgroundTransparency = (showPlayerFov and GetSetting("AimAssist", "FOVFill")) and 0.90 or 1
+	UI.FOVCircle.Size = UDim2.fromOffset(rad * 2, rad * 2)
+	UI.FOVCircle.BackgroundTransparency = (showPlayerFov and GetSetting("AimAssist", "FOVFill")) and 0.90 or 1
 end
 
-ToggleModule = function(modId, forceState, silent)
+UI.ToggleModule = function(modId, forceState, silent)
 	if State.Unloaded then return end
 	local mod = Modules[modId]
 	if not mod then return end
@@ -3168,10 +3174,10 @@ ToggleModule = function(modId, forceState, silent)
 		table.clear(State.PlacedBlocks)
 		for _, child in ipairs(BuildFolder:GetChildren()) do child:Destroy() end
 		State.ScaffoldLockY = nil
-		if not silent then PushNotification("ClearBuilds", loc.Cleared, true) end
+		if not silent then UI.PushNotification("ClearBuilds", loc.Cleared, true) end
 		return
 	elseif modId == "UnloadClient" then
-		Unload()
+		UI.Unload()
 		return
 	end
 
@@ -3185,12 +3191,12 @@ ToggleModule = function(modId, forceState, silent)
 		State.LockedTargetPart = nil
 		State.AimSmoothedLook = nil
 		State.AimLastTarget = nil
-		RefreshFOVCircle()
+		UI.RefreshFOVCircle()
 	elseif modId == "BotAim" then
 		State.LockedBot = nil
 		State.AimSmoothedLook = nil
 		State.AimLastTarget = nil
-		RefreshFOVCircle()
+		UI.RefreshFOVCircle()
 	elseif modId == "BotKill" and not mod.Enabled then
 		State.LockedBot = nil
 		if State.BotKillMoving and State.LocalHum and State.LocalHum.Parent and State.LocalRoot then
@@ -3200,16 +3206,16 @@ ToggleModule = function(modId, forceState, silent)
 		State.AimSmoothedLook = nil
 		State.AimLastTarget = nil
 	elseif modId == "Target3DRing" and not mod.Enabled then
-		Set3DRingVisible(false)
+		UI.Set3DRingVisible(false)
 	elseif modId == "ChinaHat" and not mod.Enabled then
-		SetChinaHatVisible(false)
+		UI.SetChinaHatVisible(false)
 	elseif modId == "MotionTrail" and not mod.Enabled then
-		CleanupTrail()
+		Restore.Trail()
 	elseif modId == "WorldAmbience" then
-		UpdateWorldAmbience()
+		Restore.WorldAmbience()
 	elseif modId == "CustomCrosshair" and not mod.Enabled then
-		for i = 1, 4 do CrosshairLines[i].Visible = false end
-		CrosshairDot.Visible = false
+		for i = 1, 4 do UI.CrosshairLines[i].Visible = false end
+		UI.CrosshairDot.Visible = false
 	elseif modId == "Scaffold" then
 		State.ScaffoldLockY = nil
 	elseif modId == "Fullbright" then
@@ -3229,14 +3235,14 @@ ToggleModule = function(modId, forceState, silent)
 			Lighting.Ambient = Color3.fromRGB(165, 165, 165)
 			Lighting.OutdoorAmbient = Color3.fromRGB(165, 165, 165)
 		else
-			RestoreLighting()
+			Restore.Lighting()
 		end
 	elseif modId == "NoFog" then
 		if mod.Enabled then
 			if State.SavedFogEnd == nil then State.SavedFogEnd = Lighting.FogEnd end
 			Lighting.FogEnd = 100000
 		else
-			RestoreFog()
+			Restore.Fog()
 		end
 	elseif modId == "ThirdPerson" then
 		if mod.Enabled then
@@ -3249,7 +3255,7 @@ ToggleModule = function(modId, forceState, silent)
 			LocalPlayer.CameraMode = Enum.CameraMode.Classic
 			LocalPlayer.CameraMaxZoomDistance = 400
 		else
-			RestoreCameraMode()
+			Restore.CameraMode()
 		end
 	elseif modId == "CameraFOV" then
 		if mod.Enabled then
@@ -3275,7 +3281,7 @@ ToggleModule = function(modId, forceState, silent)
 		if mod.Enabled then
 			State.SpinJitterTimer = 0
 			if root then
-				State.SpinNormalYaw = GetHorizontalYaw(root.CFrame.LookVector) or 0
+				State.SpinNormalYaw = Spin.GetHorizontalYaw(root.CFrame.LookVector) or 0
 				State.SpinAngle = State.SpinNormalYaw
 				State.SpinAppliedYaw = State.SpinNormalYaw
 			end
@@ -3284,35 +3290,35 @@ ToggleModule = function(modId, forceState, silent)
 			end
 			if hum then hum.AutoRotate = false end
 		else
-			RestoreAutoRotate()
-			if root and root.Parent and hum and not IsSpinUnsafe(hum) then
-				ApplyRootYaw(root, State.SpinNormalYaw)
+			Spin.RestoreAutoRotate()
+			if root and root.Parent and hum and not Spin.IsUnsafe(hum) then
+				Spin.ApplyRootYaw(root, State.SpinNormalYaw)
 			end
 		end
 	elseif modId == "Fly" and not mod.Enabled then
-		CleanupFlyConstraints()
+		Restore.FlyConstraints()
 	elseif modId == "NoClip" and not mod.Enabled then
-		RestoreNoClip()
+		Restore.NoClip()
 	elseif modId == "WatermarkHUD" then
-		WatermarkHUD.Visible = mod.Enabled
+		UI.WatermarkHUD.Visible = mod.Enabled
 	elseif modId == "TargetHUD" then
-		if not mod.Enabled then TargetHUD.Visible = false end
+		if not mod.Enabled then UI.TargetHUD.Visible = false end
 	elseif modId == "CoordsHud" then
-		CoordsHUD.Visible = mod.Enabled
+		UI.CoordsHUD.Visible = mod.Enabled
 	elseif modId == "KeyStrokes" then
-		KeyStrokesHUD.Visible = mod.Enabled
+		UI.KeyStrokesHUD.Visible = mod.Enabled
 	elseif modId == "RadarHUD" then
-		RadarHUD.Visible = mod.Enabled
+		UI.RadarHUD.Visible = mod.Enabled
 	elseif modId == "MenuBlur" then
 		if State.MenuOpen and mod.Enabled then
-			MenuBlur.Enabled = true
-			TweenSlot("MenuBlur", MenuBlur, { Size = GetSetting("MenuBlur", "BlurSize") or 18 }, 0.2)
+			UI.MenuBlur.Enabled = true
+			TweenSlot("MenuBlur", UI.MenuBlur, { Size = GetSetting("MenuBlur", "BlurSize") or 18 }, 0.2)
 		else
-			TweenSlot("MenuBlur", MenuBlur, { Size = 0 }, 0.16)
+			TweenSlot("MenuBlur", UI.MenuBlur, { Size = 0 }, 0.16)
 		end
 	end
 
-	local vis = CardCache[modId]
+	local vis = UI.CardCache[modId]
 	local th = Theme()
 	if vis and vis.Card then
 		vis.BorderEntry.IsAccent = mod.Enabled
@@ -3339,49 +3345,49 @@ ToggleModule = function(modId, forceState, silent)
 		end
 	end
 
-	RefreshArrayList()
+	UI.RefreshArrayList()
 	if not silent then
 		if modId ~= "Notifications" then
-			PushNotification(mod.Name, mod.Enabled and loc.Enabled or loc.Disabled, mod.Enabled)
+			UI.PushNotification(mod.Name, mod.Enabled and loc.Enabled or loc.Disabled, mod.Enabled)
 		end
-		ScheduleAutoSave()
+		Cfg.ScheduleAutoSave()
 	end
 end
 
-SyncRuntimeSetting = function(mod, setting, skipSave, skipRender)
+UI.SyncRuntimeSetting = function(mod, setting, skipSave, skipRender)
 	if mod.Id == "AimAssist" or mod.Id == "BotAim" then
-		RefreshFOVCircle()
+		UI.RefreshFOVCircle()
 	elseif mod.Id == "CameraFOV" and Modules.CameraFOV.Enabled and Camera then
 		Camera.FieldOfView = setting.Value
 	elseif mod.Id == "WorldAmbience" then
-		UpdateWorldAmbience()
+		Restore.WorldAmbience()
 	elseif mod.Id == "MenuBlur" and setting.Key == "BlurSize" and State.MenuOpen and Modules.MenuBlur.Enabled then
-		MenuBlur.Size = setting.Value
+		UI.MenuBlur.Size = setting.Value
 	elseif mod.Id == "LayoutMode" then
 		if setting.Key == "Language" then
 			State.Lang = setting.Value
-			if not skipRender then ApplyLanguage() end
+			if not skipRender then UI.ApplyLanguage() end
 		elseif setting.Key == "Columns" then
-			if not skipRender then RenderCards() end
+			if not skipRender then UI.RenderCards() end
 		elseif setting.Key == "Theme" then
 			for idx, thEntry in ipairs(Themes) do
 				if thEntry.Short == setting.Value then
 					State.ThemeIndex = idx
-					if not skipRender then ApplyTheme() end
+					if not skipRender then UI.ApplyTheme() end
 					break
 				end
 			end
 		end
 	elseif mod.Id == "ConfigManager" and setting.Key == "AutoSave" and setting.Value and not skipSave then
-		SaveConfig(true)
+		Cfg.Save(true)
 		return
 	end
 	if not skipSave then
-		ScheduleAutoSave(false)
+		Cfg.ScheduleAutoSave(false)
 	end
 end
 
-local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syncCallbacks, onHeightChanged)
+function UI.BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syncCallbacks, onHeightChanged)
 	local th = Theme()
 	local loc = L()
 	local bodyLayout = Instance.new("UIListLayout")
@@ -3439,10 +3445,10 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 			lbl.TextColor3 = Glass.TextSecondary
 			lbl.TextXAlignment = Enum.TextXAlignment.Left
 			lbl.TextTruncate = Enum.TextTruncate.AtEnd
-			lbl.Text = GetSettingLabel(setting)
+			lbl.Text = UI.GetSettingLabel(setting)
 			lbl.ZIndex = 15
 			lbl.Parent = row
-			table.insert(langUpdaters, function() lbl.Text = GetSettingLabel(setting) end)
+			table.insert(langUpdaters, function() lbl.Text = UI.GetSettingLabel(setting) end)
 
 			local valLbl = Instance.new("TextLabel")
 			valLbl.AnchorPoint = Vector2.new(1, 0)
@@ -3531,7 +3537,7 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 					setting.Value = math.floor(raw + 0.5)
 				end
 				SyncVisual(false)
-				SyncRuntimeSetting(mod, setting)
+				UI.SyncRuntimeSetting(mod, setting)
 			end
 
 			Track(hitArea.InputBegan:Connect(function(i)
@@ -3552,7 +3558,7 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 				if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
 					dragging = false
 					Tween(thumb, { Size = UDim2.fromOffset(12, 12) }, 0.12)
-					ScheduleAutoSave(true)
+					Cfg.ScheduleAutoSave(true)
 				end
 			end))
 
@@ -3575,10 +3581,10 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 			lbl.TextColor3 = Glass.TextSecondary
 			lbl.TextXAlignment = Enum.TextXAlignment.Left
 			lbl.TextTruncate = Enum.TextTruncate.AtEnd
-			lbl.Text = GetSettingLabel(setting)
+			lbl.Text = UI.GetSettingLabel(setting)
 			lbl.ZIndex = 15
 			lbl.Parent = row
-			table.insert(langUpdaters, function() lbl.Text = GetSettingLabel(setting) end)
+			table.insert(langUpdaters, function() lbl.Text = UI.GetSettingLabel(setting) end)
 
 			local dropBtn = Instance.new("TextButton")
 			dropBtn.AnchorPoint = Vector2.new(1, 0)
@@ -3695,7 +3701,7 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 					setting.Value = optVal
 					RefreshOptHighlight(Theme())
 					SetDropdownOpen(false)
-					SyncRuntimeSetting(mod, setting)
+					UI.SyncRuntimeSetting(mod, setting)
 				end))
 			end
 
@@ -3719,10 +3725,10 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 			lbl.TextColor3 = Glass.TextSecondary
 			lbl.TextXAlignment = Enum.TextXAlignment.Left
 			lbl.TextTruncate = Enum.TextTruncate.AtEnd
-			lbl.Text = GetSettingLabel(setting)
+			lbl.Text = UI.GetSettingLabel(setting)
 			lbl.ZIndex = 15
 			lbl.Parent = row
-			table.insert(langUpdaters, function() lbl.Text = GetSettingLabel(setting) end)
+			table.insert(langUpdaters, function() lbl.Text = UI.GetSettingLabel(setting) end)
 
 			local sw = Instance.new("Frame")
 			sw.AnchorPoint = Vector2.new(1, 0.5)
@@ -3772,7 +3778,7 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 			Track(hit.MouseButton1Click:Connect(function()
 				setting.Value = not setting.Value
 				SyncToggle()
-				SyncRuntimeSetting(mod, setting)
+				UI.SyncRuntimeSetting(mod, setting)
 			end))
 
 		elseif setting.Type == "Action" then
@@ -3785,11 +3791,11 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 			btn.Font = Enum.Font.GothamBold
 			btn.TextSize = 11
 			btn.TextColor3 = th.Bright
-			btn.Text = GetSettingLabel(setting)
+			btn.Text = UI.GetSettingLabel(setting)
 			btn.ZIndex = 15
 			btn.Parent = bodyFrame
 			AddCorner(btn, 8)
-			table.insert(langUpdaters, function() btn.Text = GetSettingLabel(setting) end)
+			table.insert(langUpdaters, function() btn.Text = UI.GetSettingLabel(setting) end)
 			table.insert(themeUpdaters, function(t)
 				btn.TextColor3 = (setting.ActionId == "ResetAll") and Color3.fromRGB(255, 130, 145) or t.Bright
 			end)
@@ -3814,15 +3820,15 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 			end))
 			Track(btn.MouseButton1Click:Connect(function()
 				if setting.ActionId == "Save" then
-					SaveConfig(false)
+					Cfg.Save(false)
 				elseif setting.ActionId == "Load" then
-					LoadConfig(false, true)
+					Cfg.Load(false, true)
 				elseif setting.ActionId == "Export" then
-					ExportConfigToClipboard()
+					Cfg.ExportClipboard()
 				elseif setting.ActionId == "Import" then
-					ImportConfigFromClipboard()
+					Cfg.ImportClipboard()
 				elseif setting.ActionId == "ResetAll" then
-					ResetAllConfig()
+					Cfg.ResetAll()
 				end
 			end))
 		end
@@ -3862,17 +3868,17 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 		Track(resetBtn.MouseButton1Click:Connect(function()
 			for _, s in ipairs(mod.Settings) do
 				s.Value = s.DefaultValue
-				SyncRuntimeSetting(mod, s)
+				UI.SyncRuntimeSetting(mod, s)
 			end
 			mod.Keybind = mod.DefaultKeybind
 			for _, cb in ipairs(syncCallbacks) do cb() end
-			local vis = CardCache[mod.Id]
+			local vis = UI.CardCache[mod.Id]
 			if vis and vis.BindBtn then
 				vis.BindBtn.Text = mod.Keybind and mod.Keybind.Name or L().None
 				vis.BindBtn.TextColor3 = Glass.TextSecondary
 			end
-			PushNotification(mod.Name, L().ResetDone, true)
-			ScheduleAutoSave(true)
+			UI.PushNotification(mod.Name, L().ResetDone, true)
+			Cfg.ScheduleAutoSave(true)
 		end))
 	end
 
@@ -3880,26 +3886,26 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 end
 
 -- Build & cache each module card ONCE (O(1) visibility toggling on category switch & search!)
-local HEADER_H = 76
-local function EnsureCard(mod)
-	if CardCache[mod.Id] then return CardCache[mod.Id] end
+UI.HEADER_H = 76
+function UI.EnsureCard(mod)
+	if UI.CardCache[mod.Id] then return UI.CardCache[mod.Id] end
 	local th = Theme()
 	local loc = L()
 	local hasSettings = (#mod.Settings > 0)
 	local isExpanded = hasSettings and (State.ExpandedModules[mod.Id] == true)
 
 	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, HEADER_H)
+	card.Size = UDim2.new(1, 0, 0, UI.HEADER_H)
 	card.BackgroundColor3 = mod.Enabled and Glass.CardActiveBg or Glass.CardBg
 	card.ClipsDescendants = true
 	card.ZIndex = 12
-	card.Parent = CardPark
+	card.Parent = UI.CardPark
 	local stroke, borderEntry = ApplyLiquidGlass(card, 0.18, 13, mod.Enabled, "card")
 
 	-- Subtle active left accent bar
 	local activeGlow = Instance.new("Frame")
 	activeGlow.AnchorPoint = Vector2.new(0, 0.5)
-	activeGlow.Position = UDim2.new(0, 0, 0, HEADER_H * 0.5)
+	activeGlow.Position = UDim2.new(0, 0, 0, UI.HEADER_H * 0.5)
 	activeGlow.Size = UDim2.fromOffset(3, 30)
 	activeGlow.BackgroundColor3 = th.Bright
 	activeGlow.BackgroundTransparency = mod.Enabled and 0.15 or 1
@@ -3909,7 +3915,7 @@ local function EnsureCard(mod)
 	AddCorner(activeGlow, 99)
 
 	local headerFrame = Instance.new("Frame")
-	headerFrame.Size = UDim2.new(1, 0, 0, HEADER_H)
+	headerFrame.Size = UDim2.new(1, 0, 0, UI.HEADER_H)
 	headerFrame.BackgroundTransparency = 1
 	headerFrame.ZIndex = 13
 	headerFrame.Parent = card
@@ -3946,7 +3952,7 @@ local function EnsureCard(mod)
 	descLbl.TextYAlignment = Enum.TextYAlignment.Top
 	descLbl.TextWrapped = true
 	descLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	descLbl.Text = GetModuleDesc(mod)
+	descLbl.Text = UI.GetModuleDesc(mod)
 	descLbl.ZIndex = 14
 	descLbl.Parent = headerFrame
 
@@ -4029,10 +4035,10 @@ local function EnsureCard(mod)
 		Track(bindBtn.MouseButton1Click:Connect(function()
 			local prevId = State.ListeningBindFor
 			State.ListeningBindFor = (prevId == mod.Id) and nil or mod.Id
-			if prevId and CardCache[prevId] and CardCache[prevId].BindBtn then
+			if prevId and UI.CardCache[prevId] and UI.CardCache[prevId].BindBtn then
 				local pm = Modules[prevId]
-				CardCache[prevId].BindBtn.Text = (pm and pm.Keybind) and pm.Keybind.Name or L().None
-				CardCache[prevId].BindBtn.TextColor3 = Glass.TextSecondary
+				UI.CardCache[prevId].BindBtn.Text = (pm and pm.Keybind) and pm.Keybind.Name or L().None
+				UI.CardCache[prevId].BindBtn.TextColor3 = Glass.TextSecondary
 			end
 			if State.ListeningBindFor == mod.Id then
 				bindBtn.Text = "..."
@@ -4051,7 +4057,7 @@ local function EnsureCard(mod)
 
 	local function SetExpanded(exp, instant)
 		if not hasSettings then
-			if exp then PushNotification(mod.Name, L().NoSettings, false) end
+			if exp then UI.PushNotification(mod.Name, L().NoSettings, false) end
 			return
 		end
 		isExpanded = exp
@@ -4059,24 +4065,24 @@ local function EnsureCard(mod)
 
 		if exp and not settingsBody then
 			settingsBody = Instance.new("Frame")
-			settingsBody.Position = UDim2.fromOffset(0, HEADER_H)
+			settingsBody.Position = UDim2.fromOffset(0, UI.HEADER_H)
 			settingsBody.Size = UDim2.new(1, 0, 0, 0)
 			settingsBody.BackgroundTransparency = 1
 			settingsBody.ClipsDescendants = true
 			settingsBody.ZIndex = 14
 			settingsBody.Parent = card
 
-			computeBodyH = BuildInlineSettings(mod, settingsBody, themeUpdaters, langUpdaters, syncCallbacks, function(newBodyH)
+			computeBodyH = UI.BuildInlineSettings(mod, settingsBody, themeUpdaters, langUpdaters, syncCallbacks, function(newBodyH)
 				currentBodyH = newBodyH
 				if isExpanded then
-					TweenSlot("Card_" .. mod.Id, card, { Size = UDim2.new(1, 0, 0, HEADER_H + newBodyH) }, 0.22)
+					TweenSlot("Card_" .. mod.Id, card, { Size = UDim2.new(1, 0, 0, UI.HEADER_H + newBodyH) }, 0.22)
 					TweenSlot("Body_" .. mod.Id, settingsBody, { Size = UDim2.new(1, 0, 0, newBodyH) }, 0.22)
 				end
 			end)
 			currentBodyH = computeBodyH()
 		end
 
-		local targetH = exp and (HEADER_H + (computeBodyH and computeBodyH() or currentBodyH)) or HEADER_H
+		local targetH = exp and (UI.HEADER_H + (computeBodyH and computeBodyH() or currentBodyH)) or UI.HEADER_H
 		local targetBodyH = exp and (computeBodyH and computeBodyH() or currentBodyH) or 0
 
 		if instant then
@@ -4103,14 +4109,14 @@ local function EnsureCard(mod)
 		if mod.HideToggle then
 			SetExpanded(not isExpanded, false)
 		else
-			ToggleModule(mod.Id)
+			UI.ToggleModule(mod.Id)
 		end
 	end))
 	Track(cardHit.MouseButton2Click:Connect(function()
 		SetExpanded(not isExpanded, false)
 	end))
 	if switchBg then
-		Track(switchBg.MouseButton1Click:Connect(function() ToggleModule(mod.Id) end))
+		Track(switchBg.MouseButton1Click:Connect(function() UI.ToggleModule(mod.Id) end))
 		Track(switchBg.MouseButton2Click:Connect(function() SetExpanded(not isExpanded, false) end))
 	end
 	if arrowBtn then
@@ -4135,24 +4141,24 @@ local function EnsureCard(mod)
 		SyncCallbacks = syncCallbacks,
 		SetExpanded = SetExpanded,
 	}
-	CardCache[mod.Id] = entry
+	UI.CardCache[mod.Id] = entry
 	return entry
 end
 
-RenderCards = function()
+UI.RenderCards = function()
 	if State.Unloaded then return end
 
-	for _, entry in pairs(CardCache) do
-		entry.Card.Parent = CardPark
+	for _, entry in pairs(UI.CardCache) do
+		entry.Card.Parent = UI.CardPark
 	end
 
 	local oneCol = (GetSetting("LayoutMode", "Columns") == "1-Column")
 	if oneCol then
-		LeftCol.Size = UDim2.new(1, 0, 0, 0)
-		RightCol.Visible = false
+		UI.LeftCol.Size = UDim2.new(1, 0, 0, 0)
+		UI.RightCol.Visible = false
 	else
-		LeftCol.Size = UDim2.new(0.5, -6, 0, 0)
-		RightCol.Visible = true
+		UI.LeftCol.Size = UDim2.new(0.5, -6, 0, 0)
+		UI.RightCol.Visible = true
 	end
 
 	local query = string.lower(State.SearchQuery)
@@ -4173,7 +4179,7 @@ RenderCards = function()
 	end
 
 	local loc = L()
-	CategoryHeaderLbl.Text = searching and loc.SearchHeader or (loc.Categories[State.ActiveCategory] or State.ActiveCategory)
+	UI.CategoryHeaderLbl.Text = searching and loc.SearchHeader or (loc.Categories[State.ActiveCategory] or State.ActiveCategory)
 	local n = #list
 	local word
 	if #loc.ModuleWord >= 3 then
@@ -4188,35 +4194,35 @@ RenderCards = function()
 	else
 		word = (n == 1) and loc.ModuleWord[1] or loc.ModuleWord[2]
 	end
-	ModuleCountLbl.Text = string.format("%d %s  •  %s", n, word, loc.CountHint)
-	CardsScroll.CanvasPosition = Vector2.zero
+	UI.ModuleCountLbl.Text = string.format("%d %s  •  %s", n, word, loc.CountHint)
+	UI.CardsScroll.CanvasPosition = Vector2.zero
 
 	for idx, mod in ipairs(list) do
-		local entry = EnsureCard(mod)
+		local entry = UI.EnsureCard(mod)
 		entry.Card.LayoutOrder = idx
-		entry.Card.Parent = (oneCol or (idx % 2 == 1)) and LeftCol or RightCol
+		entry.Card.Parent = (oneCol or (idx % 2 == 1)) and UI.LeftCol or UI.RightCol
 	end
 end
 
-local Categories = { "Combat", "Bot", "Visuals", "HUD", "Building", "Movement", "Misc", "Settings" }
+UI.Categories = { "Combat", "Bot", "Visuals", "HUD", "Building", "Movement", "Misc", "Settings" }
 
-local function SelectCategory(catName, instant)
+function UI.SelectCategory(catName, instant)
 	if State.Unloaded then return end
 	State.ActiveCategory = catName
 	State.SearchQuery = ""
-	if SearchBox.Text ~= "" then SearchBox.Text = "" end
+	if UI.SearchBox.Text ~= "" then UI.SearchBox.Text = "" end
 
 	local th = Theme()
-	for idx, name in ipairs(Categories) do
-		local nav = NavButtons[name]
+	for idx, name in ipairs(UI.Categories) do
+		local nav = UI.NavButtons[name]
 		if nav then
 			local active = (name == catName)
 			if active then
 				local targetY = (idx - 1) * 38
 				if instant then
-					NavActivePill.Position = UDim2.fromOffset(0, targetY)
+					UI.NavActivePill.Position = UDim2.fromOffset(0, targetY)
 				else
-					TweenSlot("NavPill", NavActivePill, { Position = UDim2.fromOffset(0, targetY) }, 0.22, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+					TweenSlot("NavPill", UI.NavActivePill, { Position = UDim2.fromOffset(0, targetY) }, 0.22, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
 				end
 			end
 			nav.Icon.SetColor(active and th.Bright or Glass.TextSecondary, instant)
@@ -4230,10 +4236,10 @@ local function SelectCategory(catName, instant)
 		end
 	end
 
-	RenderCards()
+	UI.RenderCards()
 end
 
-for idx, catName in ipairs(Categories) do
+for idx, catName in ipairs(UI.Categories) do
 	local btn = Instance.new("TextButton")
 	btn.LayoutOrder = idx
 	btn.Size = UDim2.new(1, 0, 0, 34)
@@ -4241,7 +4247,7 @@ for idx, catName in ipairs(Categories) do
 	btn.AutoButtonColor = false
 	btn.Text = ""
 	btn.ZIndex = 13
-	btn.Parent = NavListFrame
+	btn.Parent = UI.NavListFrame
 	AddCorner(btn, 10)
 
 	local vecIcon = CreateVectorIcon(btn, catName, 14)
@@ -4276,52 +4282,52 @@ for idx, catName in ipairs(Categories) do
 	Track(btn.MouseLeave:Connect(function()
 		if State.ActiveCategory ~= catName then Tween(lbl, { TextColor3 = Glass.TextSecondary }, 0.12) end
 	end))
-	Track(btn.MouseButton1Click:Connect(function() SelectCategory(catName, false) end))
+	Track(btn.MouseButton1Click:Connect(function() UI.SelectCategory(catName, false) end))
 
-	NavButtons[catName] = { Button = btn, Icon = vecIcon, Label = lbl, Dot = dot }
+	UI.NavButtons[catName] = { Button = btn, Icon = vecIcon, Label = lbl, Dot = dot }
 end
 
-Track(LangPill.MouseEnter:Connect(function() Tween(LangPill, { BackgroundColor3 = Glass.CardHoverBg }, 0.12) end))
-Track(LangPill.MouseLeave:Connect(function() Tween(LangPill, { BackgroundColor3 = Glass.PillBg }, 0.12) end))
-Track(LangPill.MouseButton1Click:Connect(function()
+Track(UI.LangPill.MouseEnter:Connect(function() Tween(UI.LangPill, { BackgroundColor3 = Glass.CardHoverBg }, 0.12) end))
+Track(UI.LangPill.MouseLeave:Connect(function() Tween(UI.LangPill, { BackgroundColor3 = Glass.PillBg }, 0.12) end))
+Track(UI.LangPill.MouseButton1Click:Connect(function()
 	State.Lang = (State.Lang == "RU") and "EN" or "RU"
-	ApplyLanguage()
-	ScheduleAutoSave()
+	UI.ApplyLanguage()
+	Cfg.ScheduleAutoSave()
 end))
 
-Track(ThemePill.MouseEnter:Connect(function() Tween(ThemePill, { BackgroundColor3 = Glass.CardHoverBg }, 0.12) end))
-Track(ThemePill.MouseLeave:Connect(function() Tween(ThemePill, { BackgroundColor3 = Glass.PillBg }, 0.12) end))
-Track(ThemePill.MouseButton1Click:Connect(function()
+Track(UI.ThemePill.MouseEnter:Connect(function() Tween(UI.ThemePill, { BackgroundColor3 = Glass.CardHoverBg }, 0.12) end))
+Track(UI.ThemePill.MouseLeave:Connect(function() Tween(UI.ThemePill, { BackgroundColor3 = Glass.PillBg }, 0.12) end))
+Track(UI.ThemePill.MouseButton1Click:Connect(function()
 	State.ThemeIndex = (State.ThemeIndex % #Themes) + 1
-	ApplyTheme()
-	ScheduleAutoSave()
+	UI.ApplyTheme()
+	Cfg.ScheduleAutoSave()
 end))
 
-Track(SearchBox.Focused:Connect(function()
-	Tween(SearchStroke, { Color = Theme().Bright, Transparency = 0.22 }, 0.14)
-	Tween(sgStroke, { Color = Theme().Bright }, 0.14)
-	Tween(SearchHandle, { BackgroundColor3 = Theme().Bright }, 0.14)
+Track(UI.SearchBox.Focused:Connect(function()
+	Tween(UI.SearchStroke, { Color = Theme().Bright, Transparency = 0.22 }, 0.14)
+	Tween(UI.SgStroke, { Color = Theme().Bright }, 0.14)
+	Tween(UI.SearchHandle, { BackgroundColor3 = Theme().Bright }, 0.14)
 end))
-Track(SearchBox.FocusLost:Connect(function()
-	Tween(SearchStroke, { Color = Glass.Border, Transparency = 0.68 }, 0.14)
-	Tween(sgStroke, { Color = Glass.TextMuted }, 0.14)
-	Tween(SearchHandle, { BackgroundColor3 = Glass.TextMuted }, 0.14)
+Track(UI.SearchBox.FocusLost:Connect(function()
+	Tween(UI.SearchStroke, { Color = Glass.Border, Transparency = 0.68 }, 0.14)
+	Tween(UI.SgStroke, { Color = Glass.TextMuted }, 0.14)
+	Tween(UI.SearchHandle, { BackgroundColor3 = Glass.TextMuted }, 0.14)
 end))
-Track(SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-	State.SearchQuery = SearchBox.Text
-	RenderCards()
+Track(UI.SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	State.SearchQuery = UI.SearchBox.Text
+	UI.RenderCards()
 end))
 
 -- ==========================================
 -- 8. TARGET DETECTION, HIT TRACKING, AIMASSIST & AUTOSHOT
 -- ==========================================
-local function IsTeammate(player)
+function TargetSys.IsTeammate(player)
 	if LocalPlayer.Neutral or player.Neutral then return false end
 	if not LocalPlayer.Team or not player.Team then return false end
 	return LocalPlayer.Team == player.Team
 end
 
-local function HasActiveNeck(char, hum, head)
+function TargetSys.HasActiveNeck(char, hum, head)
 	local neck = head:FindFirstChild("Neck")
 	local torso = char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 	if not neck and torso then neck = torso:FindFirstChild("Neck") end
@@ -4337,7 +4343,7 @@ local function HasActiveNeck(char, hum, head)
 	return true
 end
 
-local function IsCharacterAlive(player, char)
+function TargetSys.IsCharacterAlive(player, char)
 	if not player or player == LocalPlayer or not player.Parent then return false end
 	if not char or not char:IsDescendantOf(Workspace) then return false end
 	if char:FindFirstChildOfClass("ForceField") then return false end
@@ -4355,11 +4361,11 @@ local function IsCharacterAlive(player, char)
 		return false
 	end
 
-	if not HasActiveNeck(char, hum, head) then return false end
+	if not TargetSys.HasActiveNeck(char, hum, head) then return false end
 	return true
 end
 
-local function IsAllyBot(model)
+function TargetSys.IsAllyBot(model)
 	local p = model.Parent
 	while p and p ~= Workspace do
 		local ln = string.lower(p.Name)
@@ -4374,7 +4380,7 @@ local function IsAllyBot(model)
 	return false
 end
 
-local function IsModelPotentialBot(model)
+function TargetSys.IsModelPotentialBot(model)
 	if not model or not model:IsA("Model") then return false end
 	if model == State.LocalChar then return false end
 	if model:IsDescendantOf(BuildFolder) or model:IsDescendantOf(World3DFolder) then return false end
@@ -4389,11 +4395,11 @@ local function IsModelPotentialBot(model)
 	return false
 end
 
-local function GetBotInfo(model, ignoreAlly)
+function TargetSys.GetBotInfo(model, ignoreAlly)
 	if not model or not model.Parent or not model:IsDescendantOf(Workspace) then return nil end
 	if model == State.LocalChar or Players:GetPlayerFromCharacter(model) then return nil end
 	if Camera and model:IsDescendantOf(Camera) then return nil end
-	if ignoreAlly and IsAllyBot(model) then return nil end
+	if ignoreAlly and TargetSys.IsAllyBot(model) then return nil end
 	if model:FindFirstChildOfClass("ForceField") then return nil end
 	if model:GetAttribute("Dead") or model:GetAttribute("IsDead") or model:GetAttribute("Ghost") then return nil end
 	if model:GetAttribute("Alive") == false then return nil end
@@ -4430,7 +4436,7 @@ local function GetBotInfo(model, ignoreAlly)
 	return root, head, hum, hp, maxHp
 end
 
-local function CleanupESP(entityKey)
+function TargetSys.CleanupESP(entityKey)
 	local d = State.ESPObjects[entityKey]
 	if d then
 		if d.Highlight then d.Highlight:Destroy() end
@@ -4446,40 +4452,40 @@ local function CleanupESP(entityKey)
 	end
 end
 
-local function RegisterPotentialBot(desc)
+function TargetSys.RegisterPotentialBot(desc)
 	if State.Unloaded or not desc then return end
 	if desc:IsA("Model") then
-		if IsModelPotentialBot(desc) or (desc.Parent and (desc.Parent.Name == "HighlightHolder" or desc.Parent.Name == "Entities")) then
+		if TargetSys.IsModelPotentialBot(desc) or (desc.Parent and (desc.Parent.Name == "HighlightHolder" or desc.Parent.Name == "Entities")) then
 			State.BotCache[desc] = true
 		end
 	elseif (desc:IsA("Humanoid") or desc.Name == "HumanoidRootPart") and desc.Parent and desc.Parent:IsA("Model") then
-		if IsModelPotentialBot(desc.Parent) then
+		if TargetSys.IsModelPotentialBot(desc.Parent) then
 			State.BotCache[desc.Parent] = true
 		end
 	end
 end
 
 for _, desc in ipairs(Workspace:GetDescendants()) do
-	if desc:IsA("Model") and IsModelPotentialBot(desc) then
+	if desc:IsA("Model") and TargetSys.IsModelPotentialBot(desc) then
 		State.BotCache[desc] = true
 	end
 end
-Track(Workspace.DescendantAdded:Connect(RegisterPotentialBot))
+Track(Workspace.DescendantAdded:Connect(TargetSys.RegisterPotentialBot))
 Track(Workspace.DescendantRemoving:Connect(function(desc)
 	if State.BotCache[desc] then
 		State.BotCache[desc] = nil
 		State.TargetVelCache[desc] = nil
 		if State.LockedBot == desc then State.LockedBot = nil end
-		CleanupESP(desc)
+		TargetSys.CleanupESP(desc)
 	end
 end))
 
-local function CleanupRadar(player)
+function TargetSys.CleanupRadar(player)
 	local b = State.RadarBlips[player]
 	if b then b:Destroy(); State.RadarBlips[player] = nil end
 end
 
-local function ClearLockedIfPlayer(player, dropVelCache)
+function TargetSys.ClearLockedIfPlayer(player, dropVelCache)
 	if State.LockedTarget == player then
 		State.LockedTarget = nil
 		State.LockedAimPos = nil
@@ -4492,19 +4498,19 @@ local function ClearLockedIfPlayer(player, dropVelCache)
 	end
 end
 
-local function CleanupPlayerData(player)
+function TargetSys.CleanupPlayerData(player)
 	local pData = State.PlayerData[player]
 	if pData then
 		DisconnectList(pData.CharConns)
 		DisconnectList(pData.PlayerConns)
 		State.PlayerData[player] = nil
 	end
-	ClearLockedIfPlayer(player, true)
-	CleanupESP(player)
-	CleanupRadar(player)
+	TargetSys.ClearLockedIfPlayer(player, true)
+	TargetSys.CleanupESP(player)
+	TargetSys.CleanupRadar(player)
 end
 
-local function WatchCharacter(player, char)
+function TargetSys.WatchCharacter(player, char)
 	if State.Unloaded or not char then return end
 	local pData = State.PlayerData[player]
 	if not pData then return end
@@ -4515,9 +4521,9 @@ local function WatchCharacter(player, char)
 	State.LastHealthMap[hum] = hum.Health
 
 	table.insert(pData.CharConns, hum.Died:Connect(function()
-		ClearLockedIfPlayer(player, true)
-		CleanupESP(player)
-		CleanupRadar(player)
+		TargetSys.ClearLockedIfPlayer(player, true)
+		TargetSys.CleanupESP(player)
+		TargetSys.CleanupRadar(player)
 	end))
 	table.insert(pData.CharConns, hum.HealthChanged:Connect(function(hp)
 		local prevHp = State.LastHealthMap[hum] or hp
@@ -4541,73 +4547,73 @@ local function WatchCharacter(player, char)
 				end
 				if GetSetting("HitMarkers", "DamagePopup") then
 					local head = char:FindFirstChild("Head") or root
-					if head then SpawnDamagePopup(head, dmg) end
+					if head then UI.SpawnDamagePopup(head, dmg) end
 				end
 			end
 		end
 
 		if hp <= 0 then
-			ClearLockedIfPlayer(player, true)
-			CleanupESP(player)
-			CleanupRadar(player)
+			TargetSys.ClearLockedIfPlayer(player, true)
+			TargetSys.CleanupESP(player)
+			TargetSys.CleanupRadar(player)
 		end
 	end))
 end
 
-local function WatchPlayer(player)
+function TargetSys.WatchPlayer(player)
 	if State.Unloaded then return end
-	CleanupPlayerData(player)
+	TargetSys.CleanupPlayerData(player)
 	local pData = { PlayerConns = {}, CharConns = {} }
 	State.PlayerData[player] = pData
 
-	if player.Character then task.spawn(WatchCharacter, player, player.Character) end
+	if player.Character then task.spawn(TargetSys.WatchCharacter, player, player.Character) end
 	table.insert(pData.PlayerConns, player.CharacterAdded:Connect(function(c)
 		State.TargetVelCache[player] = nil
-		CleanupESP(player)
-		CleanupRadar(player)
-		WatchCharacter(player, c)
+		TargetSys.CleanupESP(player)
+		TargetSys.CleanupRadar(player)
+		TargetSys.WatchCharacter(player, c)
 	end))
 	table.insert(pData.PlayerConns, player.CharacterRemoving:Connect(function()
-		ClearLockedIfPlayer(player, true)
+		TargetSys.ClearLockedIfPlayer(player, true)
 		DisconnectList(pData.CharConns)
-		CleanupESP(player)
-		CleanupRadar(player)
+		TargetSys.CleanupESP(player)
+		TargetSys.CleanupRadar(player)
 	end))
 end
 
 for _, p in ipairs(Players:GetPlayers()) do
-	if p ~= LocalPlayer then WatchPlayer(p) end
+	if p ~= LocalPlayer then TargetSys.WatchPlayer(p) end
 end
 Track(Players.PlayerAdded:Connect(function(p)
-	if p ~= LocalPlayer then WatchPlayer(p) end
+	if p ~= LocalPlayer then TargetSys.WatchPlayer(p) end
 end))
 Track(Players.PlayerRemoving:Connect(function(p)
 	if p == LocalPlayer then
 		if not State.Unloaded and GetSetting("ConfigManager", "AutoSave") then
-			SaveConfig(true)
+			Cfg.Save(true)
 		end
 		return
 	end
-	CleanupPlayerData(p)
+	TargetSys.CleanupPlayerData(p)
 end))
 Track(LocalPlayer.AncestryChanged:Connect(function(_, parent)
 	if not parent and not State.Unloaded and GetSetting("ConfigManager", "AutoSave") then
-		SaveConfig(true)
+		Cfg.Save(true)
 	end
 end))
 
 local localJumpConn = nil
-local function BindLocalCharacter(char)
+function TargetSys.BindLocalCharacter(char)
 	if State.Unloaded then return end
 	if localJumpConn and localJumpConn.Connected then localJumpConn:Disconnect(); localJumpConn = nil end
-	RestoreAutoRotate()
+	Spin.RestoreAutoRotate()
 	State.LocalChar = char
 	State.LocalHum = nil
 	State.LocalRoot = nil
 	State.ScaffoldLockY = nil
 	State.SpinJitterTimer = 0
-	CleanupFlyConstraints()
-	CleanupTrail()
+	Restore.FlyConstraints()
+	Restore.Trail()
 	table.clear(State.NoClipSavedCollide)
 
 	if not char then return end
@@ -4626,7 +4632,7 @@ local function BindLocalCharacter(char)
 			State.SavedAutoRotate = hum.AutoRotate
 			hum.AutoRotate = false
 			if root then
-				State.SpinNormalYaw = GetHorizontalYaw(root.CFrame.LookVector) or 0
+				State.SpinNormalYaw = Spin.GetHorizontalYaw(root.CFrame.LookVector) or 0
 				State.SpinAngle = State.SpinNormalYaw
 				State.SpinAppliedYaw = State.SpinNormalYaw
 			end
@@ -4634,51 +4640,51 @@ local function BindLocalCharacter(char)
 		localJumpConn = hum.StateChanged:Connect(function(_, newState)
 			if State.Unloaded then return end
 			if (newState == Enum.HumanoidStateType.Jumping or newState == Enum.HumanoidStateType.Landed) and State.LocalRoot then
-				SpawnJumpCircle(Vector3.new(State.LocalRoot.Position.X, State.LocalRoot.Position.Y - (hum.HipHeight + 0.9), State.LocalRoot.Position.Z))
+				UI.SpawnJumpCircle(Vector3.new(State.LocalRoot.Position.X, State.LocalRoot.Position.Y - (hum.HipHeight + 0.9), State.LocalRoot.Position.Z))
 			end
 		end)
 	end
 end
 
-if LocalPlayer.Character then task.spawn(BindLocalCharacter, LocalPlayer.Character) end
-Track(LocalPlayer.CharacterAdded:Connect(BindLocalCharacter))
+if LocalPlayer.Character then task.spawn(TargetSys.BindLocalCharacter, LocalPlayer.Character) end
+Track(LocalPlayer.CharacterAdded:Connect(TargetSys.BindLocalCharacter))
 Track(LocalPlayer.CharacterRemoving:Connect(function()
 	if localJumpConn and localJumpConn.Connected then localJumpConn:Disconnect(); localJumpConn = nil end
-	RestoreAutoRotate()
+	Spin.RestoreAutoRotate()
 	State.LocalChar = nil
 	State.LocalHum = nil
 	State.LocalRoot = nil
-	CleanupFlyConstraints()
-	CleanupTrail()
+	Restore.FlyConstraints()
+	Restore.Trail()
 end))
 
-local losRaycastParams = RaycastParams.new()
-losRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
-local losIgnoreList = {}
+TargetSys.LosRaycastParams = RaycastParams.new()
+TargetSys.LosRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+TargetSys.LosIgnoreList = {}
 
-local triggerRaycastParams = RaycastParams.new()
-triggerRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
-local triggerExclude = { nil, World3DFolder }
+TargetSys.TriggerRaycastParams = RaycastParams.new()
+TargetSys.TriggerRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+TargetSys.TriggerExclude = { nil, World3DFolder }
 
-local reachRaycastParams = RaycastParams.new()
-reachRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
-local reachExclude = { nil, World3DFolder }
+TargetSys.ReachRaycastParams = RaycastParams.new()
+TargetSys.ReachRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+TargetSys.ReachExclude = { nil, World3DFolder }
 
-local clickTPRaycastParams = RaycastParams.new()
-clickTPRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
-local clickTPExclude = { nil, World3DFolder }
+TargetSys.ClickTPRaycastParams = RaycastParams.new()
+TargetSys.ClickTPRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+TargetSys.ClickTPExclude = { nil, World3DFolder }
 
-local function HasLineOfSight(part, char, requireWallCheck)
+function TargetSys.HasLineOfSight(part, char, requireWallCheck)
 	if not requireWallCheck then return true end
 	if not Camera then return false end
 	local origin = Camera.CFrame.Position
-	table.clear(losIgnoreList)
-	if State.LocalChar then table.insert(losIgnoreList, State.LocalChar) end
-	table.insert(losIgnoreList, World3DFolder)
+	table.clear(TargetSys.LosIgnoreList)
+	if State.LocalChar then table.insert(TargetSys.LosIgnoreList, State.LocalChar) end
+	table.insert(TargetSys.LosIgnoreList, World3DFolder)
 
 	for _ = 1, 5 do
-		losRaycastParams.FilterDescendantsInstances = losIgnoreList
-		local hit = Workspace:Raycast(origin, part.Position - origin, losRaycastParams)
+		TargetSys.LosRaycastParams.FilterDescendantsInstances = TargetSys.LosIgnoreList
+		local hit = Workspace:Raycast(origin, part.Position - origin, TargetSys.LosRaycastParams)
 		if not hit then return true end
 		if hit.Instance:IsDescendantOf(char) then return true end
 		local hitModel = hit.Instance:FindFirstAncestorOfClass("Model")
@@ -4686,7 +4692,7 @@ local function HasLineOfSight(part, char, requireWallCheck)
 			return true
 		end
 		if not hit.Instance.CanCollide or hit.Instance.Transparency >= 0.8 then
-			table.insert(losIgnoreList, hit.Instance)
+			table.insert(TargetSys.LosIgnoreList, hit.Instance)
 		else
 			return false
 		end
@@ -4694,16 +4700,16 @@ local function HasLineOfSight(part, char, requireWallCheck)
 	return false
 end
 
-local function FireWeapon(cooldown)
+function TargetSys.FireWeapon(cooldown)
 	local now = os.clock()
 	if now - State.LastShot < (cooldown or 0.06) then return end
 	State.LastShot = now
 
-	if Modules.SpinBot.Enabled and GetSetting("SpinBot", "PauseOnFire") and State.LocalRoot and State.LocalRoot.Parent and not IsSpinUnsafe(State.LocalHum) then
-		local camYaw = Camera and GetHorizontalYaw(Camera.CFrame.LookVector) or nil
+	if Modules.SpinBot.Enabled and GetSetting("SpinBot", "PauseOnFire") and State.LocalRoot and State.LocalRoot.Parent and not Spin.IsUnsafe(State.LocalHum) then
+		local camYaw = Camera and Spin.GetHorizontalYaw(Camera.CFrame.LookVector) or nil
 		local alignYaw = camYaw or State.SpinNormalYaw
 		State.SpinNormalYaw = alignYaw
-		ApplyRootYaw(State.LocalRoot, alignYaw)
+		Spin.ApplyRootYaw(State.LocalRoot, alignYaw)
 	end
 
 	local char = State.LocalChar
@@ -4731,7 +4737,7 @@ local function FireWeapon(cooldown)
 	State.CrosshairSpread = math.min(State.CrosshairSpread + 5, 14)
 end
 
-local function GetAimOrigin2D(vp)
+function TargetSys.GetAimOrigin2D(vp)
 	local mode = GetSetting("AimAssist", "AimOrigin") or "Auto"
 	if mode == "Center" then
 		return Vector2.new(vp.X * 0.5, vp.Y * 0.5)
@@ -4744,7 +4750,7 @@ local function GetAimOrigin2D(vp)
 	return UserInputService:GetMouseLocation()
 end
 
-local function IsTriggerActive(trig)
+function TargetSys.IsTriggerActive(trig)
 	if trig == "HoldRMB" then
 		return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 	elseif trig == "HoldLMB" then
@@ -4753,7 +4759,7 @@ local function IsTriggerActive(trig)
 	return true
 end
 
-local function ResolveTargetPart(char, center2D, boneMode)
+function TargetSys.ResolveTargetPart(char, center2D, boneMode)
 	boneMode = boneMode or GetSetting("AimAssist", "TargetPart") or "Head"
 	local head = char:FindFirstChild("Head")
 	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
@@ -4775,7 +4781,7 @@ local function ResolveTargetPart(char, center2D, boneMode)
 	return head or torso
 end
 
-local function UpdateTargetMotion(player, char, aimPart, now)
+function TargetSys.UpdateTargetMotion(player, char, aimPart, now)
 	local refPart = (char and char:FindFirstChild("HumanoidRootPart")) or aimPart
 	if not refPart or not refPart:IsA("BasePart") then
 		State.TargetVelCache[player] = nil
@@ -4842,8 +4848,8 @@ local function UpdateTargetMotion(player, char, aimPart, now)
 	return rec.Velocity, rec.SnapshotTime, rawVel
 end
 
-local function ComputePredictedAimPos(entityKey, char, aimPart, pred, pingSync, now)
-	local synVel, snapTime, rawVel = UpdateTargetMotion(entityKey, char, aimPart, now)
+function TargetSys.ComputePredictedAimPos(entityKey, char, aimPart, pred, pingSync, now)
+	local synVel, snapTime, rawVel = TargetSys.UpdateTargetMotion(entityKey, char, aimPart, now)
 	local pingLead = pingSync and math.clamp((State.PingSec or 0) * 0.5, 0, 0.22) or 0
 	local snapLead = 0
 	if pingSync and snapTime then
@@ -4855,14 +4861,14 @@ local function ComputePredictedAimPos(entityKey, char, aimPart, pred, pingSync, 
 	return aimPart.Position + synVel * ((pred or 0) + pingLead + snapLead)
 end
 
-local function EvaluateTarget(player, center2D, maxFov, now)
-	if GetSetting("AimAssist", "TeamCheck") and IsTeammate(player) then return nil end
+function TargetSys.EvaluateTarget(player, center2D, maxFov, now)
+	if GetSetting("AimAssist", "TeamCheck") and TargetSys.IsTeammate(player) then return nil end
 	local char = player.Character
-	if not IsCharacterAlive(player, char) then return nil end
-	local aimPart = ResolveTargetPart(char, center2D, GetSetting("AimAssist", "TargetPart") or "Head")
+	if not TargetSys.IsCharacterAlive(player, char) then return nil end
+	local aimPart = TargetSys.ResolveTargetPart(char, center2D, GetSetting("AimAssist", "TargetPart") or "Head")
 	if not aimPart or not aimPart:IsA("BasePart") then return nil end
 
-	local aimPos = ComputePredictedAimPos(player, char, aimPart, GetSetting("AimAssist", "Prediction"), GetSetting("AimAssist", "PingSync"), now)
+	local aimPos = TargetSys.ComputePredictedAimPos(player, char, aimPart, GetSetting("AimAssist", "Prediction"), GetSetting("AimAssist", "PingSync"), now)
 	if (aimPos - Camera.CFrame.Position).Magnitude > (GetSetting("AimAssist", "MaxDist") or 500) then return nil end
 
 	local sp, onScreen = Camera:WorldToViewportPoint(aimPos)
@@ -4871,23 +4877,23 @@ local function EvaluateTarget(player, center2D, maxFov, now)
 	local screenPt = Vector2.new(sp.X, sp.Y)
 	local d2D = (screenPt - center2D).Magnitude
 	if d2D > maxFov then return nil end
-	if not HasLineOfSight(aimPart, char, GetSetting("AimAssist", "WallCheck")) then return nil end
+	if not TargetSys.HasLineOfSight(aimPart, char, GetSetting("AimAssist", "WallCheck")) then return nil end
 	return aimPos, d2D, screenPt, aimPart
 end
 
-local function AcquireTarget(center2D, now)
+function TargetSys.AcquireTarget(center2D, now)
 	local fov = GetSetting("AimAssist", "FOV") or 180
 	local sticky = GetSetting("AimAssist", "StickyLock")
 	local prevLocked = State.LockedTarget
 	if sticky and prevLocked then
-		local pos, _, sp, part = EvaluateTarget(prevLocked, center2D, fov * 1.45, now)
+		local pos, _, sp, part = TargetSys.EvaluateTarget(prevLocked, center2D, fov * 1.45, now)
 		if pos then return pos, prevLocked, sp, part end
 		State.LockedTarget = nil
 	end
 	local bestPos, bestPlr, bestScreen, bestPart, shortest = nil, nil, nil, nil, fov
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= LocalPlayer and not (sticky and p == prevLocked) then
-			local pos, d2D, sp, part = EvaluateTarget(p, center2D, shortest, now)
+			local pos, d2D, sp, part = TargetSys.EvaluateTarget(p, center2D, shortest, now)
 			if pos and d2D < shortest then
 				shortest, bestPos, bestPlr, bestScreen, bestPart = d2D, pos, p, sp, part
 			end
@@ -4897,13 +4903,13 @@ local function AcquireTarget(center2D, now)
 	return bestPos, bestPlr, bestScreen, bestPart
 end
 
-local function EvaluateBotFOV(model, center2D, maxFov, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
-	local bRoot = GetBotInfo(model, ignoreAlly)
+function TargetSys.EvaluateBotFOV(model, center2D, maxFov, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
+	local bRoot = TargetSys.GetBotInfo(model, ignoreAlly)
 	if not bRoot then return nil end
-	local aimPart = ResolveTargetPart(model, center2D, boneMode)
+	local aimPart = TargetSys.ResolveTargetPart(model, center2D, boneMode)
 	if not aimPart or not aimPart:IsA("BasePart") then return nil end
 
-	local aimPos = ComputePredictedAimPos(model, model, aimPart, pred, true, now)
+	local aimPos = TargetSys.ComputePredictedAimPos(model, model, aimPart, pred, true, now)
 	if (aimPos - Camera.CFrame.Position).Magnitude > maxDist then return nil end
 
 	local sp, onScreen = Camera:WorldToViewportPoint(aimPos)
@@ -4912,11 +4918,11 @@ local function EvaluateBotFOV(model, center2D, maxFov, maxDist, pred, wallCheck,
 	local screenPt = Vector2.new(sp.X, sp.Y)
 	local d2D = (screenPt - center2D).Magnitude
 	if d2D > maxFov then return nil end
-	if not HasLineOfSight(aimPart, model, wallCheck) then return nil end
+	if not TargetSys.HasLineOfSight(aimPart, model, wallCheck) then return nil end
 	return aimPos, d2D, screenPt, aimPart
 end
 
-local function AcquireBotFOVTarget(center2D, now)
+function TargetSys.AcquireBotFOVTarget(center2D, now)
 	local fov = GetSetting("BotAim", "FOV") or 240
 	local maxDist = GetSetting("BotAim", "MaxDist") or 600
 	local pred = GetSetting("BotAim", "Prediction") or 0
@@ -4926,13 +4932,13 @@ local function AcquireBotFOVTarget(center2D, now)
 
 	local prevLocked = State.LockedBot
 	if prevLocked and State.BotCache[prevLocked] then
-		local pos, _, sp, part = EvaluateBotFOV(prevLocked, center2D, fov * 1.4, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
+		local pos, _, sp, part = TargetSys.EvaluateBotFOV(prevLocked, center2D, fov * 1.4, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
 		if pos then return pos, prevLocked, sp, part end
 	end
 
 	local bestPos, bestBot, bestScreen, bestPart, shortest = nil, nil, nil, nil, fov
 	for model in pairs(State.BotCache) do
-		local pos, d2D, sp, part = EvaluateBotFOV(model, center2D, shortest, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
+		local pos, d2D, sp, part = TargetSys.EvaluateBotFOV(model, center2D, shortest, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
 		if pos and d2D < shortest then
 			shortest, bestPos, bestBot, bestScreen, bestPart = d2D, pos, model, sp, part
 		end
@@ -4941,7 +4947,7 @@ local function AcquireBotFOVTarget(center2D, now)
 	return bestPos, bestBot, bestScreen, bestPart
 end
 
-local function AcquireBotKillTarget(center2D, now)
+function TargetSys.AcquireBotKillTarget(center2D, now)
 	local maxRange = GetSetting("BotKill", "MaxRange") or 500
 	local wallCheck = GetSetting("BotKill", "WallCheck")
 	local ignoreAlly = GetSetting("BotKill", "IgnoreAlly")
@@ -4950,13 +4956,13 @@ local function AcquireBotKillTarget(center2D, now)
 
 	local bestPos, bestBot, bestScreen, bestPart, shortest = nil, nil, nil, nil, maxRange
 	for model in pairs(State.BotCache) do
-		local bRoot = GetBotInfo(model, ignoreAlly)
+		local bRoot = TargetSys.GetBotInfo(model, ignoreAlly)
 		if bRoot then
-			local aimPart = ResolveTargetPart(model, center2D, boneMode)
+			local aimPart = TargetSys.ResolveTargetPart(model, center2D, boneMode)
 			if aimPart and aimPart:IsA("BasePart") then
 				local dist3D = (aimPart.Position - refPos).Magnitude
-				if dist3D <= shortest and HasLineOfSight(aimPart, model, wallCheck) then
-					local aimPos = ComputePredictedAimPos(model, model, aimPart, 0.03, true, now)
+				if dist3D <= shortest and TargetSys.HasLineOfSight(aimPart, model, wallCheck) then
+					local aimPos = TargetSys.ComputePredictedAimPos(model, model, aimPart, 0.03, true, now)
 					local sp = Camera:WorldToViewportPoint(aimPos)
 					shortest = dist3D
 					bestPos = aimPos
@@ -4978,17 +4984,17 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 
 	local now = os.clock()
 	local vp = Camera.ViewportSize
-	local aimOrigin2D = GetAimOrigin2D(vp)
+	local aimOrigin2D = TargetSys.GetAimOrigin2D(vp)
 	State.AimCenter2D = aimOrigin2D
-	if FOVCircle.Visible then
-		FOVCircle.Position = UDim2.fromOffset(aimOrigin2D.X, aimOrigin2D.Y)
+	if UI.FOVCircle.Visible then
+		UI.FOVCircle.Position = UDim2.fromOffset(aimOrigin2D.X, aimOrigin2D.Y)
 	end
 
 	local lockedAimPos, lockedScreenPt = nil, nil
 	local playerAimed = false
 
-	if Modules.AimAssist.Enabled and not State.MenuOpen and IsTriggerActive(GetSetting("AimAssist", "Trigger") or "Always") then
-		local aimPos, targetPlr, screenPt, aimPart = AcquireTarget(aimOrigin2D, now)
+	if Modules.AimAssist.Enabled and not State.MenuOpen and TargetSys.IsTriggerActive(GetSetting("AimAssist", "Trigger") or "Always") then
+		local aimPos, targetPlr, screenPt, aimPart = TargetSys.AcquireTarget(aimOrigin2D, now)
 		if aimPos and targetPlr then
 			playerAimed = true
 			lockedAimPos = aimPos
@@ -5022,12 +5028,12 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 	if not playerAimed and not State.MenuOpen then
 		local botPos, botModel, botScreen, botPart, smoothVal, shouldFire, fireDelay = nil, nil, nil, nil, 1, false, 0.08
 		if Modules.BotKill.Enabled then
-			botPos, botModel, botScreen, botPart = AcquireBotKillTarget(aimOrigin2D, now)
+			botPos, botModel, botScreen, botPart = TargetSys.AcquireBotKillTarget(aimOrigin2D, now)
 			smoothVal = GetSetting("BotKill", "Smoothness") or 1
 			shouldFire = true
 			fireDelay = GetSetting("BotKill", "FireDelay") or 0.08
-		elseif Modules.BotAim.Enabled and IsTriggerActive(GetSetting("BotAim", "Trigger") or "Always") then
-			botPos, botModel, botScreen, botPart = AcquireBotFOVTarget(aimOrigin2D, now)
+		elseif Modules.BotAim.Enabled and TargetSys.IsTriggerActive(GetSetting("BotAim", "Trigger") or "Always") then
+			botPos, botModel, botScreen, botPart = TargetSys.AcquireBotFOVTarget(aimOrigin2D, now)
 			smoothVal = GetSetting("BotAim", "Smoothness") or 2
 			shouldFire = GetSetting("BotAim", "AutoFire")
 			fireDelay = 0.08
@@ -5058,7 +5064,7 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 			if shouldFire and not UserInputService:GetFocusedTextBox() then
 				local alignDist = botScreen and (botScreen - aimOrigin2D).Magnitude or math.huge
 				if smoothVal <= 1 or (botScreen and alignDist <= 34) then
-					FireWeapon(fireDelay)
+					TargetSys.FireWeapon(fireDelay)
 				end
 			end
 		else
@@ -5080,20 +5086,20 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 				local tol = GetSetting("AutoShot", "Tolerance") or 26
 				local distFromCenter = (lockedScreenPt - aimOrigin2D).Magnitude
 				if (not GetSetting("AutoShot", "OnCrosshair")) or distFromCenter <= tol then
-					FireWeapon(fireDelay)
+					TargetSys.FireWeapon(fireDelay)
 				end
 			end
 		else
 			local ray = Camera:ViewportPointToRay(aimOrigin2D.X, aimOrigin2D.Y)
-			triggerExclude[1] = State.LocalChar
-			triggerExclude[2] = World3DFolder
-			triggerRaycastParams.FilterDescendantsInstances = triggerExclude
-			local hit = Workspace:Raycast(ray.Origin, ray.Direction * (GetSetting("AutoShot", "MaxDist") or 450), triggerRaycastParams)
+			TargetSys.TriggerExclude[1] = State.LocalChar
+			TargetSys.TriggerExclude[2] = World3DFolder
+			TargetSys.TriggerRaycastParams.FilterDescendantsInstances = TargetSys.TriggerExclude
+			local hit = Workspace:Raycast(ray.Origin, ray.Direction * (GetSetting("AutoShot", "MaxDist") or 450), TargetSys.TriggerRaycastParams)
 			if hit and hit.Instance then
 				local model = hit.Instance:FindFirstAncestorOfClass("Model")
 				local plr = model and Players:GetPlayerFromCharacter(model)
-				if plr and IsCharacterAlive(plr, model) and not (GetSetting("AutoShot", "TeamCheck") and IsTeammate(plr)) then
-					FireWeapon(fireDelay)
+				if plr and TargetSys.IsCharacterAlive(plr, model) and not (GetSetting("AutoShot", "TeamCheck") and TargetSys.IsTeammate(plr)) then
+					TargetSys.FireWeapon(fireDelay)
 				end
 			end
 		end
@@ -5101,15 +5107,15 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 
 	if Modules.TriggerBot.Enabled and not State.MenuOpen and not UserInputService:GetFocusedTextBox() then
 		local ray = Camera:ViewportPointToRay(aimOrigin2D.X, aimOrigin2D.Y)
-		triggerExclude[1] = State.LocalChar
-		triggerExclude[2] = World3DFolder
-		triggerRaycastParams.FilterDescendantsInstances = triggerExclude
-		local hit = Workspace:Raycast(ray.Origin, ray.Direction * (GetSetting("TriggerBot", "MaxDist") or 350), triggerRaycastParams)
+		TargetSys.TriggerExclude[1] = State.LocalChar
+		TargetSys.TriggerExclude[2] = World3DFolder
+		TargetSys.TriggerRaycastParams.FilterDescendantsInstances = TargetSys.TriggerExclude
+		local hit = Workspace:Raycast(ray.Origin, ray.Direction * (GetSetting("TriggerBot", "MaxDist") or 350), TargetSys.TriggerRaycastParams)
 		if hit and hit.Instance then
 			local model = hit.Instance:FindFirstAncestorOfClass("Model")
 			local plr = model and Players:GetPlayerFromCharacter(model)
-			if plr and IsCharacterAlive(plr, model) and not (GetSetting("TriggerBot", "TeamCheck") and IsTeammate(plr)) then
-				FireWeapon(0.06)
+			if plr and TargetSys.IsCharacterAlive(plr, model) and not (GetSetting("TriggerBot", "TeamCheck") and TargetSys.IsTeammate(plr)) then
+				TargetSys.FireWeapon(0.06)
 			end
 		end
 	end
@@ -5118,28 +5124,28 @@ end)
 -- ==========================================
 -- 9. UPGRADED LIQUID GLASS ESP
 -- ==========================================
-local R15_BONES = {
+Esp.R15_BONES = {
 	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
 	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
 	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
 	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
 	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
 }
-local R6_BONES = {
+Esp.R6_BONES = {
 	{ "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
 	{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
 }
-local BOX_EDGES = {
+Esp.BOX_EDGES = {
 	{ 1, 2 }, { 2, 3 }, { 3, 4 }, { 4, 1 },
 	{ 5, 6 }, { 6, 7 }, { 7, 8 }, { 8, 5 },
 	{ 1, 5 }, { 2, 6 }, { 3, 7 }, { 4, 8 },
 }
-local BOX_CORNER_OFFSETS = {
+Esp.BOX_CORNER_OFFSETS = {
 	Vector3.new(-1.75, 2.75, -1.35), Vector3.new(1.75, 2.75, -1.35), Vector3.new(1.75, 2.75, 1.35), Vector3.new(-1.75, 2.75, 1.35),
 	Vector3.new(-1.75, -2.85, -1.35), Vector3.new(1.75, -2.85, -1.35), Vector3.new(1.75, -2.85, 1.35), Vector3.new(-1.75, -2.85, 1.35),
 }
 
-local function Draw2DLine(lineFrame, p1, p2, color, thickness)
+function Esp.Draw2DLine(lineFrame, p1, p2, color, thickness)
 	local mid = (p1 + p2) * 0.5
 	local delta = p2 - p1
 	lineFrame.Visible = true
@@ -5149,7 +5155,7 @@ local function Draw2DLine(lineFrame, p1, p2, color, thickness)
 	lineFrame.Rotation = math.deg(math.atan2(delta.Y, delta.X))
 end
 
-local function HideESPData(data)
+function Esp.HideESPData(data)
 	if not data then return end
 	if data.Highlight then data.Highlight.Enabled = false end
 	if data.Tracer then data.Tracer.Visible = false end
@@ -5162,15 +5168,15 @@ local function HideESPData(data)
 	if data.Corners then for i = 1, #data.Corners do data.Corners[i].Visible = false end end
 end
 
-local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, displayName, dist, col, espCfg, tracerCfg)
+function Esp.RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, displayName, dist, col, espCfg, tracerCfg)
 	if not espCfg.Active and not tracerCfg.Active then
-		HideESPData(State.ESPObjects[entityKey])
+		Esp.HideESPData(State.ESPObjects[entityKey])
 		return
 	end
 
 	local data = State.ESPObjects[entityKey]
 	if not data or data.Character ~= char then
-		CleanupESP(entityKey)
+		TargetSys.CleanupESP(entityKey)
 		data = { Character = char, Bones = {}, Joints = {}, BoxEdges = {}, Corners = {}, ProjectedCorners = {} }
 		State.ESPObjects[entityKey] = data
 	end
@@ -5200,7 +5206,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 	if espCfg.Active and (boxStyle ~= "Off" or espCfg.HealthBar) then
 		local cf = root.CFrame
 		for i = 1, 8 do
-			local sp, on = Camera:WorldToViewportPoint(cf:PointToWorldSpace(BOX_CORNER_OFFSETS[i]))
+			local sp, on = Camera:WorldToViewportPoint(cf:PointToWorldSpace(Esp.BOX_CORNER_OFFSETS[i]))
 			if sp.Z > 0 then
 				data.ProjectedCorners[i] = Vector2.new(sp.X, sp.Y)
 				if on then anyCornerOn = true end
@@ -5222,7 +5228,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			bf.BorderSizePixel = 0
 			bf.BackgroundTransparency = 0.86
 			bf.ZIndex = 2
-			bf.Parent = VisualLayer
+			bf.Parent = UI.VisualLayer
 			AddCorner(bf, 4)
 
 			local bGrad = Instance.new("UIGradient")
@@ -5261,7 +5267,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			seg.BorderSizePixel = 0
 			seg.BackgroundTransparency = 0.05
 			seg.ZIndex = 4
-			seg.Parent = VisualLayer
+			seg.Parent = UI.VisualLayer
 			AddCorner(seg, 2)
 			data.Corners[i] = seg
 		end
@@ -5295,12 +5301,12 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			edge.BorderSizePixel = 0
 			edge.BackgroundTransparency = 0.20
 			edge.ZIndex = 3
-			edge.Parent = VisualLayer
+			edge.Parent = UI.VisualLayer
 			data.BoxEdges[i] = edge
 		end
 		if showBox3D then
-			local pair = BOX_EDGES[i]
-			Draw2DLine(edge, data.ProjectedCorners[pair[1]], data.ProjectedCorners[pair[2]], col, 1.4)
+			local pair = Esp.BOX_EDGES[i]
+			Esp.Draw2DLine(edge, data.ProjectedCorners[pair[1]], data.ProjectedCorners[pair[2]], col, 1.4)
 		else
 			edge.Visible = false
 		end
@@ -5314,7 +5320,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			bg.BorderSizePixel = 0
 			bg.ClipsDescendants = true
 			bg.ZIndex = 4
-			bg.Parent = VisualLayer
+			bg.Parent = UI.VisualLayer
 			AddCorner(bg, 99)
 
 			local fill = Instance.new("Frame")
@@ -5339,7 +5345,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 	end
 
 	local showSkel = espCfg.Active and espCfg.Skeleton
-	local boneList = char:FindFirstChild("UpperTorso") and R15_BONES or R6_BONES
+	local boneList = char:FindFirstChild("UpperTorso") and Esp.R15_BONES or Esp.R6_BONES
 	for i = 1, 14 do
 		local line = data.Bones[i]
 		if not line then
@@ -5348,7 +5354,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			line.BorderSizePixel = 0
 			line.BackgroundTransparency = 0.08
 			line.ZIndex = 3
-			line.Parent = VisualLayer
+			line.Parent = UI.VisualLayer
 			data.Bones[i] = line
 		end
 		local dot = data.Joints[i]
@@ -5359,7 +5365,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			dot.BorderSizePixel = 0
 			dot.BackgroundTransparency = 0.12
 			dot.ZIndex = 4
-			dot.Parent = VisualLayer
+			dot.Parent = UI.VisualLayer
 			AddCorner(dot, 99)
 			data.Joints[i] = dot
 		end
@@ -5372,7 +5378,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 				local sA, onA = Camera:WorldToViewportPoint(pA.Position)
 				local sB, onB = Camera:WorldToViewportPoint(pB.Position)
 				if onA and onB and sA.Z > 0 and sB.Z > 0 then
-					Draw2DLine(line, Vector2.new(sA.X, sA.Y), Vector2.new(sB.X, sB.Y), col, 1.5)
+					Esp.Draw2DLine(line, Vector2.new(sA.X, sA.Y), Vector2.new(sB.X, sB.Y), col, 1.5)
 					dot.Visible = true
 					dot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 					dot.Position = UDim2.fromOffset(sB.X, sB.Y)
@@ -5397,7 +5403,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 				tr.BorderSizePixel = 0
 				tr.BackgroundTransparency = 0.22
 				tr.ZIndex = 3
-				tr.Parent = VisualLayer
+				tr.Parent = UI.VisualLayer
 				data.Tracer = tr
 			end
 			local vp = Camera.ViewportSize
@@ -5411,7 +5417,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 				originPt = Vector2.new(vp.X * 0.5, vp.Y)
 			end
 			local endY = (botScreen.Z > 0) and botScreen.Y or rootScreen.Y
-			Draw2DLine(data.Tracer, originPt, Vector2.new(rootScreen.X, endY), col, 1.4)
+			Esp.Draw2DLine(data.Tracer, originPt, Vector2.new(rootScreen.X, endY), col, 1.4)
 		elseif data.Tracer then
 			data.Tracer.Visible = false
 		end
@@ -5426,7 +5432,7 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 			bb.Size = UDim2.fromOffset(172, 34)
 			bb.StudsOffset = Vector3.new(0, 2.85, 0)
 			bb.AlwaysOnTop = true
-			bb.Parent = ScreenGui
+			bb.Parent = UI.ScreenGui
 
 			local pill = Instance.new("Frame")
 			pill.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -5489,13 +5495,13 @@ local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, disp
 	end
 end
 
-local function UpdateESP(player, myRootPos, th)
+function Esp.UpdateESP(player, myRootPos, th)
 	if player == LocalPlayer or not Camera then return end
 	local char = player.Character
-	local alive = IsCharacterAlive(player, char)
+	local alive = TargetSys.IsCharacterAlive(player, char)
 
 	if not alive or (not Modules.PlayerESP.Enabled and not Modules.Tracers.Enabled) then
-		HideESPData(State.ESPObjects[player])
+		Esp.HideESPData(State.ESPObjects[player])
 		return
 	end
 
@@ -5505,11 +5511,11 @@ local function UpdateESP(player, myRootPos, th)
 	local dist = myRootPos and math.floor((myRootPos - root.Position).Magnitude) or 0
 
 	local espActive = Modules.PlayerESP.Enabled
-		and not (GetSetting("PlayerESP", "TeamCheck") and IsTeammate(player))
+		and not (GetSetting("PlayerESP", "TeamCheck") and TargetSys.IsTeammate(player))
 		and dist <= (GetSetting("PlayerESP", "MaxDist") or 1500)
 
 	local tracerActive = Modules.Tracers.Enabled
-		and not (GetSetting("Tracers", "TeamCheck") and IsTeammate(player))
+		and not (GetSetting("Tracers", "TeamCheck") and TargetSys.IsTeammate(player))
 		and dist <= (GetSetting("Tracers", "MaxDist") or 1500)
 
 	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
@@ -5521,12 +5527,12 @@ local function UpdateESP(player, myRootPos, th)
 	elseif colorMode == "Health" then
 		col = hpColor
 	elseif colorMode == "Team" then
-		col = IsTeammate(player) and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(248, 113, 113)
+		col = TargetSys.IsTeammate(player) and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(248, 113, 113)
 	else
-		col = IsTeammate(player) and Color3.fromRGB(52, 211, 153) or th.Bright
+		col = TargetSys.IsTeammate(player) and Color3.fromRGB(52, 211, 153) or th.Bright
 	end
 
-	RenderEntityESP(player, char, root, head, hpPct, hpColor, player.DisplayName, dist, col, {
+	Esp.RenderEntityESP(player, char, root, head, hpPct, hpColor, player.DisplayName, dist, col, {
 		Active = espActive,
 		BoxStyle = GetSetting("PlayerESP", "BoxStyle") or "Corner",
 		BoxFill = GetSetting("PlayerESP", "BoxFill"),
@@ -5540,13 +5546,13 @@ local function UpdateESP(player, myRootPos, th)
 	})
 end
 
-local botSeenPositions = {}
-local botCandidates = {}
-local function UpdateBotsESP(myRootPos, th)
+Esp.BotSeenPositions = {}
+Esp.BotCandidates = {}
+function Esp.UpdateBotsESP(myRootPos, th)
 	if not Modules.BotESP.Enabled or not Camera then
 		for model in pairs(State.BotCache) do
 			if State.ESPObjects[model] then
-				HideESPData(State.ESPObjects[model])
+				Esp.HideESPData(State.ESPObjects[model])
 			end
 		end
 		return
@@ -5564,14 +5570,14 @@ local function UpdateBotsESP(myRootPos, th)
 	local colorMode = GetSetting("BotESP", "ColorMode") or "Violet"
 	local tracerOrigin = GetSetting("Tracers", "Origin") or "Bottom"
 
-	table.clear(botSeenPositions)
-	table.clear(botCandidates)
+	table.clear(Esp.BotSeenPositions)
+	table.clear(Esp.BotCandidates)
 	for model in pairs(State.BotCache) do
-		local root, head, hum, hp, maxHp = GetBotInfo(model, ignoreAlly)
+		local root, head, hum, hp, maxHp = TargetSys.GetBotInfo(model, ignoreAlly)
 		if not root then
-			HideESPData(State.ESPObjects[model])
+			Esp.HideESPData(State.ESPObjects[model])
 		else
-			table.insert(botCandidates, {
+			table.insert(Esp.BotCandidates, {
 				Model = model,
 				Root = root,
 				Head = head,
@@ -5582,25 +5588,25 @@ local function UpdateBotsESP(myRootPos, th)
 		end
 	end
 
-	if #botCandidates > 1 then
-		table.sort(botCandidates, function(a, b) return a.Score > b.Score end)
+	if #Esp.BotCandidates > 1 then
+		table.sort(Esp.BotCandidates, function(a, b) return a.Score > b.Score end)
 	end
 
-	for _, item in ipairs(botCandidates) do
+	for _, item in ipairs(Esp.BotCandidates) do
 		local model, root, head, hp, maxHp = item.Model, item.Root, item.Head, item.Hp, item.MaxHp
 		local pos = root.Position
 		local isDup = false
-		for i = 1, #botSeenPositions do
-			if (botSeenPositions[i] - pos).Magnitude < 0.7 then
+		for i = 1, #Esp.BotSeenPositions do
+			if (Esp.BotSeenPositions[i] - pos).Magnitude < 0.7 then
 				isDup = true
 				break
 			end
 		end
 		local dist = myRootPos and math.floor((myRootPos - pos).Magnitude) or 0
 		if isDup or dist > maxDist then
-			HideESPData(State.ESPObjects[model])
+			Esp.HideESPData(State.ESPObjects[model])
 		else
-			table.insert(botSeenPositions, pos)
+			table.insert(Esp.BotSeenPositions, pos)
 			local hpPct = math.clamp(hp / math.max(maxHp, 1), 0, 1)
 			local hpColor = Color3.fromHSV(hpPct * 0.33, 0.80, 0.98)
 			local col
@@ -5613,7 +5619,7 @@ local function UpdateBotsESP(myRootPos, th)
 			else
 				col = th.Bright
 			end
-			RenderEntityESP(model, model, root, head, hpPct, hpColor, "[BOT] " .. model.Name, dist, col, {
+			Esp.RenderEntityESP(model, model, root, head, hpPct, hpColor, "[BOT] " .. model.Name, dist, col, {
 				Active = true,
 				BoxStyle = boxStyle,
 				BoxFill = boxFill,
@@ -5632,11 +5638,11 @@ end
 -- ==========================================
 -- 10. BUILDING & MOVEMENT (SPEED, FLY, NOCLIP, TARGETSTRAFE)
 -- ==========================================
-local function SnapToGrid(vec, g)
+function TargetSys.SnapToGrid(vec, g)
 	return Vector3.new(math.floor(vec.X / g + 0.5) * g, math.floor(vec.Y / g + 0.5) * g, math.floor(vec.Z / g + 0.5) * g)
 end
 
-local function SpawnBlock(pos, size, neon)
+function TargetSys.SpawnBlock(pos, size, neon)
 	if State.Unloaded or not BuildFolder or not BuildFolder.Parent then return nil end
 	for i = #State.PlacedBlocks, 1, -1 do
 		local b = State.PlacedBlocks[i]
@@ -5675,18 +5681,18 @@ local function SpawnBlock(pos, size, neon)
 	return part
 end
 
-local function GetReachTarget()
+function TargetSys.GetReachTarget()
 	if State.Unloaded or not Modules.BlockReach.Enabled or State.MenuOpen or not Camera then return nil end
 	local reach = GetSetting("BlockReach", "Reach") or 60
 	local grid = GetSetting("BlockReach", "GridSize") or 4
 	local vp = Camera.ViewportSize
 	local ray = Camera:ViewportPointToRay(vp.X * 0.5, vp.Y * 0.5)
-	reachExclude[1] = State.LocalChar
-	reachExclude[2] = World3DFolder
-	reachRaycastParams.FilterDescendantsInstances = reachExclude
-	local hit = Workspace:Raycast(ray.Origin, ray.Direction * reach, reachRaycastParams)
+	TargetSys.ReachExclude[1] = State.LocalChar
+	TargetSys.ReachExclude[2] = World3DFolder
+	TargetSys.ReachRaycastParams.FilterDescendantsInstances = TargetSys.ReachExclude
+	local hit = Workspace:Raycast(ray.Origin, ray.Direction * reach, TargetSys.ReachRaycastParams)
 	if not hit then return nil end
-	return SnapToGrid(hit.Position + hit.Normal * (grid * 0.5), grid), hit.Instance, grid
+	return TargetSys.SnapToGrid(hit.Position + hit.Normal * (grid * 0.5), grid), hit.Instance, grid
 end
 
 local lastDash = 0
@@ -5728,8 +5734,8 @@ Track(RunService.Heartbeat:Connect(function(dt)
 	local hum = State.LocalHum
 	local root = State.LocalRoot
 	if not char or not hum or not root or not root.Parent or hum.Health <= 0 then
-		CleanupFlyConstraints()
-		CleanupTrail()
+		Restore.FlyConstraints()
+		Restore.Trail()
 		return
 	end
 
@@ -5759,7 +5765,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 
 		if flyMode == "LinearVel" then
 			if not State.FlyAttachment or State.FlyAttachment.Parent ~= root then
-				CleanupFlyConstraints()
+				Restore.FlyConstraints()
 				local att = Instance.new("Attachment")
 				att.Name = "HunterDLS_FlyAtt"
 				att.Parent = root
@@ -5779,11 +5785,11 @@ Track(RunService.Heartbeat:Connect(function(dt)
 			hum.PlatformStand = true
 			State.FlyVelocity.VectorVelocity = mv * flySpeed
 		else
-			CleanupFlyConstraints()
+			Restore.FlyConstraints()
 			root.AssemblyLinearVelocity = mv * flySpeed
 		end
 	else
-		CleanupFlyConstraints()
+		Restore.FlyConstraints()
 	end
 
 	-- TargetStrafe (orbits around AimAssist locked target cleanly)
@@ -5792,7 +5798,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 		local tChar = target and target.Character
 		local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
 		local jumpOk = (not GetSetting("TargetStrafe", "OnlyJump")) or UserInputService:IsKeyDown(Enum.KeyCode.Space)
-		if target and tRoot and IsCharacterAlive(target, tChar) and jumpOk then
+		if target and tRoot and TargetSys.IsCharacterAlive(target, tChar) and jumpOk then
 			local rad = GetSetting("TargetStrafe", "Radius") or 10
 			local spd = GetSetting("TargetStrafe", "Speed") or 36
 			State.StrafeAngle = (State.StrafeAngle + safeDt * (spd / math.max(rad, 1))) % (math.pi * 2)
@@ -5809,7 +5815,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 	-- BotKill hunting movement (MoveTo / Orbit / BehindStep / AimOnly)
 	if Modules.BotKill.Enabled and not Modules.Fly.Enabled and not State.MenuOpen then
 		local botModel = State.LockedBot
-		local bRoot = botModel and GetBotInfo(botModel, GetSetting("BotKill", "IgnoreAlly")) or nil
+		local bRoot = botModel and TargetSys.GetBotInfo(botModel, GetSetting("BotKill", "IgnoreAlly")) or nil
 		if bRoot then
 			local moveMode = GetSetting("BotKill", "MoveMode") or "MoveTo"
 			local stopDist = GetSetting("BotKill", "StopDist") or 18
@@ -5854,7 +5860,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 	-- MotionTrail management
 	if Modules.MotionTrail.Enabled then
 		if not State.TrailObj or State.TrailObj.Parent ~= root then
-			CleanupTrail()
+			Restore.Trail()
 			local a0 = Instance.new("Attachment")
 			a0.Name = "HunterDLS_Trail0"
 			a0.Position = Vector3.new(0, -1.6, 0)
@@ -5895,7 +5901,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 			State.TrailObj.Color = ColorSequence.new(th.Bright, th.Accent)
 		end
 	elseif State.TrailObj then
-		CleanupTrail()
+		Restore.Trail()
 	end
 
 	if Modules.Scaffold.Enabled then
@@ -5908,19 +5914,19 @@ Track(RunService.Heartbeat:Connect(function(dt)
 			State.ScaffoldLockY = nil
 		end
 		local off = hum.MoveDirection * (g * 0.45)
-		SpawnBlock(SnapToGrid(Vector3.new(root.Position.X + off.X, fy, root.Position.Z + off.Z), g), g, GetSetting("Scaffold", "NeonEdge"))
+		TargetSys.SpawnBlock(TargetSys.SnapToGrid(Vector3.new(root.Position.X + off.X, fy, root.Position.Z + off.Z), g), g, GetSetting("Scaffold", "NeonEdge"))
 	end
 
 	if Modules.AutoTower.Enabled and not State.MenuOpen and not UserInputService:GetFocusedTextBox() and UserInputService:IsKeyDown(Enum.KeyCode.Space) then
 		local tspd = GetSetting("AutoTower", "Speed") or 45
 		root.AssemblyLinearVelocity = Vector3.new(root.AssemblyLinearVelocity.X, tspd, root.AssemblyLinearVelocity.Z)
-		SpawnBlock(SnapToGrid(Vector3.new(root.Position.X, root.Position.Y - (hum.HipHeight + 3.0), root.Position.Z), 4), 4, true)
+		TargetSys.SpawnBlock(TargetSys.SnapToGrid(Vector3.new(root.Position.X, root.Position.Y - (hum.HipHeight + 3.0), root.Position.Z), 4), 4, true)
 	end
 
 	-- SpinBot: replicates fast character rotation to server/other clients while keeping camera & movement normal
 	if Modules.SpinBot.Enabled then
-		if IsSpinUnsafe(hum) then
-			RestoreAutoRotate()
+		if Spin.IsUnsafe(hum) then
+			Spin.RestoreAutoRotate()
 		else
 			if State.SavedAutoRotate == nil then
 				State.SavedAutoRotate = hum.AutoRotate
@@ -5929,10 +5935,10 @@ Track(RunService.Heartbeat:Connect(function(dt)
 				hum.AutoRotate = false
 			end
 			local now = os.clock()
-			if IsSpinPaused(now) then
-				local nYaw = ComputeDesiredNormalYaw(hum, safeDt)
+			if Spin.IsPaused(now) then
+				local nYaw = Spin.ComputeNormalYaw(hum, safeDt)
 				State.SpinAppliedYaw = nYaw
-				ApplyRootYaw(root, nYaw)
+				Spin.ApplyRootYaw(root, nYaw)
 			else
 				local mode = GetSetting("SpinBot", "Mode") or "Spin"
 				local spd = GetSetting("SpinBot", "Speed") or 1800
@@ -5947,7 +5953,7 @@ Track(RunService.Heartbeat:Connect(function(dt)
 						State.SpinJitterTimer = 0
 						State.SpinJitterSign = -State.SpinJitterSign
 					end
-					local base = (Camera and GetHorizontalYaw(Camera.CFrame.LookVector)) or State.SpinNormalYaw
+					local base = (Camera and Spin.GetHorizontalYaw(Camera.CFrame.LookVector)) or State.SpinNormalYaw
 					State.SpinAppliedYaw = base + math.pi + offRad + State.SpinJitterSign * math.rad(68)
 				else
 					local interval = 1 / math.clamp(spd / 100, 6, 60)
@@ -5958,11 +5964,11 @@ Track(RunService.Heartbeat:Connect(function(dt)
 					end
 					State.SpinAppliedYaw = State.SpinAngle + offRad
 				end
-				ApplyRootYaw(root, State.SpinAppliedYaw)
+				Spin.ApplyRootYaw(root, State.SpinAppliedYaw)
 			end
 		end
 	elseif State.SavedAutoRotate ~= nil then
-		RestoreAutoRotate()
+		Spin.RestoreAutoRotate()
 	end
 end))
 
@@ -5971,11 +5977,11 @@ Track(RunService.Stepped:Connect(function()
 	if State.Unloaded or not Modules.SpinBot.Enabled then return end
 	local hum = State.LocalHum
 	local root = State.LocalRoot
-	if not root or not root.Parent or IsSpinUnsafe(hum) then return end
-	if IsSpinPaused(os.clock()) then
-		ApplyRootYaw(root, State.SpinNormalYaw)
+	if not root or not root.Parent or Spin.IsUnsafe(hum) then return end
+	if Spin.IsPaused(os.clock()) then
+		Spin.ApplyRootYaw(root, State.SpinNormalYaw)
 	else
-		ApplyRootYaw(root, State.SpinAppliedYaw)
+		Spin.ApplyRootYaw(root, State.SpinAppliedYaw)
 	end
 end))
 
@@ -5984,19 +5990,19 @@ RunService:BindToRenderStep("HunterDLS_SpinVis", Enum.RenderPriority.Last.Value 
 	if State.Unloaded or not Modules.SpinBot.Enabled then return end
 	local hum = State.LocalHum
 	local root = State.LocalRoot
-	if not root or not root.Parent or IsSpinUnsafe(hum) then return end
-	if GetSetting("SpinBot", "HideLocal") or IsSpinPaused(os.clock()) then
-		local nYaw = ComputeDesiredNormalYaw(hum, dt)
-		ApplyRootYaw(root, nYaw)
+	if not root or not root.Parent or Spin.IsUnsafe(hum) then return end
+	if GetSetting("SpinBot", "HideLocal") or Spin.IsPaused(os.clock()) then
+		local nYaw = Spin.ComputeNormalYaw(hum, dt)
+		Spin.ApplyRootYaw(root, nYaw)
 	else
-		ApplyRootYaw(root, State.SpinAppliedYaw)
+		Spin.ApplyRootYaw(root, State.SpinAppliedYaw)
 	end
 end)
 
 -- ==========================================
 -- 11. MENU ANIMATION, UNLOAD & RENDERSTEPPED
 -- ==========================================
-local function SetMenuOpen(open)
+function UI.SetMenuOpen(open)
 	if State.Unloaded or State.MenuOpen == open then return end
 	State.MenuOpen = open
 	State.MenuAnimId += 1
@@ -6004,56 +6010,56 @@ local function SetMenuOpen(open)
 
 	if not open then
 		State.ListeningBindFor = nil
-		if SearchBox:IsFocused() then SearchBox:ReleaseFocus() end
-		local tw = TweenSlot("MenuScale", MenuScale, { Scale = 0.95 }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-		TweenSlot("MenuPos", MainWindow, { Position = UDim2.new(0.5, 0, 0.5, 8) }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-		TweenSlot("MenuBlur", MenuBlur, { Size = 0 }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		if UI.SearchBox:IsFocused() then UI.SearchBox:ReleaseFocus() end
+		local tw = TweenSlot("MenuScale", UI.MenuScale, { Scale = 0.95 }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		TweenSlot("MenuPos", UI.MainWindow, { Position = UDim2.new(0.5, 0, 0.5, 8) }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		TweenSlot("MenuBlur", UI.MenuBlur, { Size = 0 }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
 		if tw then
 			local c
 			c = tw.Completed:Connect(function()
 				if c and c.Connected then c:Disconnect() end
 				if not State.Unloaded and State.MenuAnimId == animId and not State.MenuOpen then
-					WindowHolder.Visible = false
-					MenuBlur.Enabled = false
+					UI.WindowHolder.Visible = false
+					UI.MenuBlur.Enabled = false
 				end
 			end)
 		else
-			WindowHolder.Visible = false
-			MenuBlur.Enabled = false
+			UI.WindowHolder.Visible = false
+			UI.MenuBlur.Enabled = false
 		end
 	else
-		MainWindow.Position = UDim2.new(0.5, 0, 0.5, 10)
-		WindowHolder.Visible = true
-		MenuScale.Scale = 0.95
-		TweenSlot("MenuScale", MenuScale, { Scale = 1 }, 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
-		TweenSlot("MenuPos", MainWindow, { Position = UDim2.fromScale(0.5, 0.5) }, 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		UI.MainWindow.Position = UDim2.new(0.5, 0, 0.5, 10)
+		UI.WindowHolder.Visible = true
+		UI.MenuScale.Scale = 0.95
+		TweenSlot("MenuScale", UI.MenuScale, { Scale = 1 }, 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		TweenSlot("MenuPos", UI.MainWindow, { Position = UDim2.fromScale(0.5, 0.5) }, 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
 		if Modules.MenuBlur.Enabled then
-			MenuBlur.Parent = Lighting
-			MenuBlur.Enabled = true
-			TweenSlot("MenuBlur", MenuBlur, { Size = GetSetting("MenuBlur", "BlurSize") or 18 }, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			UI.MenuBlur.Parent = Lighting
+			UI.MenuBlur.Enabled = true
+			TweenSlot("MenuBlur", UI.MenuBlur, { Size = GetSetting("MenuBlur", "BlurSize") or 18 }, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 		else
-			MenuBlur.Enabled = false
+			UI.MenuBlur.Enabled = false
 		end
 	end
 end
 
-Unload = function()
+UI.Unload = function()
 	if State.Unloaded then return end
 	if GetSetting("ConfigManager", "AutoSave") and (State.ConfigDirty or State.LastSavedAt == 0) then
-		SaveConfig(true)
+		Cfg.Save(true)
 	end
 	State.Unloaded = true
 
 	pcall(function() RunService:UnbindFromRenderStep("HunterDLS_Aim") end)
 	pcall(function() RunService:UnbindFromRenderStep("HunterDLS_SpinVis") end)
 
-	RestoreLighting()
-	RestoreFog()
-	RestoreClockTime()
-	RestoreCameraMode()
-	RestoreAutoRotate()
-	if Modules.SpinBot.Enabled and State.LocalRoot and State.LocalRoot.Parent and not IsSpinUnsafe(State.LocalHum) then
-		ApplyRootYaw(State.LocalRoot, State.SpinNormalYaw)
+	Restore.Lighting()
+	Restore.Fog()
+	Restore.ClockTime()
+	Restore.CameraMode()
+	Spin.RestoreAutoRotate()
+	if Modules.SpinBot.Enabled and State.LocalRoot and State.LocalRoot.Parent and not Spin.IsUnsafe(State.LocalHum) then
+		Spin.ApplyRootYaw(State.LocalRoot, State.SpinNormalYaw)
 	end
 	if Camera and State.SavedCameraFOV ~= nil then Camera.FieldOfView = State.SavedCameraFOV end
 	State.SavedCameraFOV = nil
@@ -6067,9 +6073,9 @@ Unload = function()
 	State.BotKillMoving = false
 	State.LockedBot = nil
 
-	CleanupFlyConstraints()
-	CleanupTrail()
-	RestoreNoClip()
+	Restore.FlyConstraints()
+	Restore.Trail()
+	Restore.NoClip()
 
 	if localJumpConn and localJumpConn.Connected then localJumpConn:Disconnect(); localJumpConn = nil end
 
@@ -6079,22 +6085,22 @@ Unload = function()
 
 	DisconnectList(State.Connections)
 
-	for plr in pairs(State.PlayerData) do CleanupPlayerData(plr) end
-	for plr in pairs(State.ESPObjects) do CleanupESP(plr) end
-	for plr in pairs(State.RadarBlips) do CleanupRadar(plr) end
+	for plr in pairs(State.PlayerData) do TargetSys.CleanupPlayerData(plr) end
+	for plr in pairs(State.ESPObjects) do TargetSys.CleanupESP(plr) end
+	for plr in pairs(State.RadarBlips) do TargetSys.CleanupRadar(plr) end
 
 	table.clear(State.PlacedBlocks)
 	table.clear(State.GlassBorders)
 	table.clear(State.AvatarCache)
 	table.clear(State.TargetVelCache)
 	table.clear(State.BotCache)
-	table.clear(CardCache)
+	table.clear(UI.CardCache)
 
-	if WorldCC and WorldCC.Parent then WorldCC:Destroy() end
+	if UI.WorldCC and UI.WorldCC.Parent then UI.WorldCC:Destroy() end
 	if BuildFolder and BuildFolder.Parent then BuildFolder:Destroy() end
 	if World3DFolder and World3DFolder.Parent then World3DFolder:Destroy() end
-	if MenuBlur and MenuBlur.Parent then MenuBlur:Destroy() end
-	if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+	if UI.MenuBlur and UI.MenuBlur.Parent then UI.MenuBlur:Destroy() end
+	if UI.ScreenGui and UI.ScreenGui.Parent then UI.ScreenGui:Destroy() end
 end
 
 Track(UserInputService.InputBegan:Connect(function(input, gp)
@@ -6110,11 +6116,11 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 				elseif input.KeyCode ~= State.MenuKey then
 					m.Keybind = input.KeyCode
 				else
-					PushNotification("Keybind", L().ReservedBind, false)
+					UI.PushNotification("Keybind", L().ReservedBind, false)
 				end
 			end
 			State.ListeningBindFor = nil
-			local vis = CardCache[listenId]
+			local vis = UI.CardCache[listenId]
 			if vis and vis.BindBtn then
 				local bt = (m and m.Keybind) and m.Keybind.Name or L().None
 				vis.BindBtn.Text = bt
@@ -6122,11 +6128,11 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 				local bsz = TextService:GetTextSize(bt, 9, Enum.Font.GothamMedium, Vector2.new(120, 18))
 				vis.BindBtn.Size = UDim2.fromOffset(math.clamp(math.ceil(bsz.X) + 16, 44, 76), 19)
 			end
-			ScheduleAutoSave(true)
+			Cfg.ScheduleAutoSave(true)
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
 			State.ListeningBindFor = nil
 			local m = Modules[listenId]
-			local vis = CardCache[listenId]
+			local vis = UI.CardCache[listenId]
 			if vis and vis.BindBtn then
 				vis.BindBtn.Text = (m and m.Keybind) and m.Keybind.Name or L().None
 				vis.BindBtn.TextColor3 = Glass.TextSecondary
@@ -6136,22 +6142,22 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 	end
 
 	if input.KeyCode == State.MenuKey then
-		SetMenuOpen(not State.MenuOpen)
+		UI.SetMenuOpen(not State.MenuOpen)
 		return
 	end
 
-	if input.KeyCode == Enum.KeyCode.Escape and SearchBox:IsFocused() then
-		SearchBox:ReleaseFocus()
+	if input.KeyCode == Enum.KeyCode.Escape and UI.SearchBox:IsFocused() then
+		UI.SearchBox:ReleaseFocus()
 		return
 	end
 
 	local ctrlDown = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 	if input.KeyCode == Enum.KeyCode.F and ctrlDown then
 		local focused = UserInputService:GetFocusedTextBox()
-		if focused and focused ~= SearchBox then return end
-		if not State.MenuOpen then SetMenuOpen(true) end
+		if focused and focused ~= UI.SearchBox then return end
+		if not State.MenuOpen then UI.SetMenuOpen(true) end
 		task.defer(function()
-			if not State.Unloaded and SearchBox and SearchBox.Parent then SearchBox:CaptureFocus() end
+			if not State.Unloaded and UI.SearchBox and UI.SearchBox.Parent then UI.SearchBox:CaptureFocus() end
 		end)
 		return
 	end
@@ -6168,12 +6174,12 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 						if r then r.AssemblyLinearVelocity = r.CFrame.LookVector * 85 + Vector3.new(0, 18, 0) end
 					end
 				else
-					ToggleModule(m.Id)
+					UI.ToggleModule(m.Id)
 				end
 			end
 		end
 		if input.KeyCode == Enum.KeyCode.X and Modules.BlockReach.Enabled and not State.MenuOpen then
-			local _, hit = GetReachTarget()
+			local _, hit = TargetSys.GetReachTarget()
 			if hit and hit:IsDescendantOf(BuildFolder) then hit:Destroy() end
 		end
 	end
@@ -6182,15 +6188,15 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 		if Modules.ClickTP.Enabled and ctrlDown and Camera then
 			local mPos = UserInputService:GetMouseLocation()
 			local ray = Camera:ViewportPointToRay(mPos.X, mPos.Y)
-			clickTPExclude[1] = State.LocalChar
-			clickTPExclude[2] = World3DFolder
-			clickTPRaycastParams.FilterDescendantsInstances = clickTPExclude
-			local hit = Workspace:Raycast(ray.Origin, ray.Direction * 1000, clickTPRaycastParams)
+			TargetSys.ClickTPExclude[1] = State.LocalChar
+			TargetSys.ClickTPExclude[2] = World3DFolder
+			TargetSys.ClickTPRaycastParams.FilterDescendantsInstances = TargetSys.ClickTPExclude
+			local hit = Workspace:Raycast(ray.Origin, ray.Direction * 1000, TargetSys.ClickTPRaycastParams)
 			local r = State.LocalRoot
 			if r and hit then r.CFrame = CFrame.new(hit.Position + Vector3.new(0, 3.2, 0)) end
 		elseif Modules.BlockReach.Enabled and not State.MenuOpen then
-			local pos, _, g = GetReachTarget()
-			if pos then SpawnBlock(pos, g, true) end
+			local pos, _, g = TargetSys.GetReachTarget()
+			if pos then TargetSys.SpawnBlock(pos, g, true) end
 		end
 	end
 end))
@@ -6198,14 +6204,14 @@ end))
 local Cardinals = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 local fpsSmooth, hudTimer, lastTargetId, targetHPSmooth, targetHPTrail = 60, 0.15, nil, 1, 1
 
-local function FindCrosshairTarget(center2D)
+function TargetSys.FindCrosshairTarget(center2D)
 	if not Camera then return nil end
 	local bestPlr, bestDist = nil, 140
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= LocalPlayer then
 			local c = p.Character
 			local r = c and c:FindFirstChild("HumanoidRootPart")
-			if IsCharacterAlive(p, c) and r then
+			if TargetSys.IsCharacterAlive(p, c) and r then
 				local sp, on = Camera:WorldToViewportPoint(r.Position)
 				if on and sp.Z > 0 then
 					local d = (Vector2.new(sp.X, sp.Y) - center2D).Magnitude
@@ -6227,8 +6233,8 @@ Track(RunService.RenderStepped:Connect(function(dt)
 
 	-- Keep MenuBlur alive if external game Lighting scripts disable/remove it
 	if State.MenuOpen and Modules.MenuBlur.Enabled then
-		if MenuBlur.Parent ~= Lighting then MenuBlur.Parent = Lighting end
-		if not MenuBlur.Enabled then MenuBlur.Enabled = true end
+		if UI.MenuBlur.Parent ~= Lighting then UI.MenuBlur.Parent = Lighting end
+		if not UI.MenuBlur.Enabled then UI.MenuBlur.Enabled = true end
 	end
 
 	if Modules.CameraFOV.Enabled and Camera then
@@ -6244,9 +6250,9 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	end
 
 	-- Deferred HUD viewport clamping once ScreenGui resolves size + live background config sync
-	if State.PendingHudPositions and ScreenGui and ScreenGui.AbsoluteSize.X >= 300 and ScreenGui.AbsoluteSize.Y >= 200 then
+	if State.PendingHudPositions and UI.ScreenGui and UI.ScreenGui.AbsoluteSize.X >= 300 and UI.ScreenGui.AbsoluteSize.Y >= 200 then
 		for k, rawPos in pairs(State.PendingHudPositions) do
-			local frame = HUDWidgets[k]
+			local frame = UI.HUDWidgets[k]
 			if frame then
 				frame.Position = ClampToViewport(frame, rawPos)
 			end
@@ -6259,20 +6265,20 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		State.LastSyncCheck = syncClock
 		if not State.IsLoadingConfig and GetSetting("ConfigManager", "AutoSave") then
 			if State.ConfigDirty then
-				SaveConfig(true)
+				Cfg.Save(true)
 			elseif GetSetting("ConfigManager", "SharedSync") then
-				local bank = GetMemoryBank()
+				local bank = Cfg.GetMemoryBank()
 				local raw = nil
 				if State.DiskWritable ~= false then
-					raw = TryReadDisk(CONFIG_FOLDER .. "/" .. CONFIG_SHARED_FILE) or TryReadDisk(CONFIG_SHARED_FILE)
+					raw = Cfg.TryReadDisk(Cfg.Folder .. "/" .. Cfg.SharedFile) or Cfg.TryReadDisk(Cfg.SharedFile)
 				end
-				if not raw and bank then raw = bank[CONFIG_SHARED_FILE] end
-				if not raw then raw = LocalPlayer:GetAttribute(CONFIG_SHARED_ATTR) end
-				local remoteCfg, cleanRaw = DecodeConfigPayload(raw)
+				if not raw and bank then raw = bank[Cfg.SharedFile] end
+				if not raw then raw = LocalPlayer:GetAttribute(Cfg.SharedAttr) end
+				local remoteCfg, cleanRaw = Cfg.DecodeConfigPayload(raw)
 				if remoteCfg and cleanRaw ~= State.LastSyncedRaw and remoteCfg.SessionId ~= State.SessionId then
 					local fakeCurrent = { SavedAt = State.LastSavedAt or 0, WriteSeq = State.LastWriteSeq or 0 }
-					if IsNewerConfig(remoteCfg, fakeCurrent) then
-						ApplyConfigTable(remoteCfg, cleanRaw, true, true)
+					if Cfg.IsNewerConfig(remoteCfg, fakeCurrent) then
+						Cfg.ApplyTable(remoteCfg, cleanRaw, true, true)
 					end
 				end
 			end
@@ -6282,12 +6288,12 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	-- 3D Target Ring (supports locked player or locked bot)
 	local target = State.LockedTarget
 	local tChar = target and target.Character
-	local tRoot = (target and IsCharacterAlive(target, tChar)) and tChar:FindFirstChild("HumanoidRootPart") or nil
+	local tRoot = (target and TargetSys.IsCharacterAlive(target, tChar)) and tChar:FindFirstChild("HumanoidRootPart") or nil
 	if not tRoot and State.LockedBot then
-		tRoot = GetBotInfo(State.LockedBot, false)
+		tRoot = TargetSys.GetBotInfo(State.LockedBot, false)
 	end
 	if Modules.Target3DRing.Enabled and tRoot then
-		Set3DRingVisible(true)
+		UI.Set3DRingVisible(true)
 		local spd = GetSetting("Target3DRing", "Speed") or 2.5
 		local rad = GetSetting("Target3DRing", "Radius") or 3.2
 		State.RingAngle = (State.RingAngle + dt * spd) % (math.pi * 2)
@@ -6296,11 +6302,11 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		for i = 1, 24 do
 			local a = State.RingAngle + (i / 24) * math.pi * 2
 			local pos = center + Vector3.new(math.cos(a) * rad, 0, math.sin(a) * rad)
-			RingSegments[i].Color = th.Bright
-			RingSegments[i].CFrame = CFrame.lookAt(pos, center)
+			UI.RingSegments[i].Color = th.Bright
+			UI.RingSegments[i].CFrame = CFrame.lookAt(pos, center)
 		end
 	else
-		Set3DRingVisible(false)
+		UI.Set3DRingVisible(false)
 	end
 
 	-- ChinaHat 3D Halo Cone
@@ -6312,7 +6318,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	if showHat then
-		SetChinaHatVisible(true)
+		UI.SetChinaHatVisible(true)
 		local rad = GetSetting("ChinaHat", "Radius") or 2.2
 		local offY = GetSetting("ChinaHat", "Height") or 1.0
 		local rainbow = (GetSetting("ChinaHat", "ColorMode") == "Rainbow")
@@ -6323,16 +6329,16 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		for i = 1, 24 do
 			local a = State.HatAngle + (i / 24) * math.pi * 2
 			local rimPos = ringCenter + Vector3.new(math.cos(a) * (rad * 0.55), 0, math.sin(a) * (rad * 0.55))
-			HatSegments[i].Color = rainbow and Color3.fromHSV((baseH + i / 24) % 1, 0.85, 1) or th.Bright
-			HatSegments[i].CFrame = CFrame.lookAt(rimPos, apex)
+			UI.HatSegments[i].Color = rainbow and Color3.fromHSV((baseH + i / 24) % 1, 0.85, 1) or th.Bright
+			UI.HatSegments[i].CFrame = CFrame.lookAt(rimPos, apex)
 		end
 	else
-		SetChinaHatVisible(false)
+		UI.SetChinaHatVisible(false)
 	end
 
 	-- Update JumpCircles Pool
 	for i = 1, 6 do
-		local jc = JumpCirclePool[i]
+		local jc = UI.JumpCirclePool[i]
 		if jc.Active then
 			jc.Age += dt
 			local p = jc.Age / jc.MaxAge
@@ -6352,7 +6358,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 
 	-- Update Damage Popups Pool
 	for i = 1, 8 do
-		local dp = DamagePopupPool[i]
+		local dp = UI.DamagePopupPool[i]
 		if dp.Active then
 			dp.Age += dt
 			if dp.Age >= 0.72 or not dp.Gui.Adornee or not dp.Gui.Adornee.Parent then
@@ -6383,13 +6389,13 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		local off = 7 + (1 - State.HitFlashAlpha) * 4
 		local offsets = { Vector2.new(-off, -off), Vector2.new(off, -off), Vector2.new(-off, off), Vector2.new(off, off) }
 		for i = 1, 4 do
-			local f = HitMarkerLines[i]
+			local f = UI.HitMarkerLines[i]
 			f.Visible = true
 			f.Position = UDim2.fromOffset(cx.X + offsets[i].X, cx.Y + offsets[i].Y)
 			f.BackgroundTransparency = 1 - State.HitFlashAlpha
 		end
 	else
-		for i = 1, 4 do HitMarkerLines[i].Visible = false end
+		for i = 1, 4 do UI.HitMarkerLines[i].Visible = false end
 	end
 
 	if Modules.CustomCrosshair.Enabled and not State.MenuOpen then
@@ -6404,34 +6410,34 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		local cCol = (cmode == "White") and Color3.fromRGB(255, 255, 255) or ((cmode == "Green") and Color3.fromRGB(74, 222, 128) or th.Bright)
 
 		-- Top, Bottom, Left, Right
-		CrosshairLines[1].Visible = true; CrosshairLines[1].BackgroundColor3 = cCol; CrosshairLines[1].Size = UDim2.fromOffset(thick, len); CrosshairLines[1].Position = UDim2.fromOffset(cx.X, cx.Y - g - len * 0.5)
-		CrosshairLines[2].Visible = true; CrosshairLines[2].BackgroundColor3 = cCol; CrosshairLines[2].Size = UDim2.fromOffset(thick, len); CrosshairLines[2].Position = UDim2.fromOffset(cx.X, cx.Y + g + len * 0.5)
-		CrosshairLines[3].Visible = true; CrosshairLines[3].BackgroundColor3 = cCol; CrosshairLines[3].Size = UDim2.fromOffset(len, thick); CrosshairLines[3].Position = UDim2.fromOffset(cx.X - g - len * 0.5, cx.Y)
-		CrosshairLines[4].Visible = true; CrosshairLines[4].BackgroundColor3 = cCol; CrosshairLines[4].Size = UDim2.fromOffset(len, thick); CrosshairLines[4].Position = UDim2.fromOffset(cx.X + g + len * 0.5, cx.Y)
+		UI.CrosshairLines[1].Visible = true; UI.CrosshairLines[1].BackgroundColor3 = cCol; UI.CrosshairLines[1].Size = UDim2.fromOffset(thick, len); UI.CrosshairLines[1].Position = UDim2.fromOffset(cx.X, cx.Y - g - len * 0.5)
+		UI.CrosshairLines[2].Visible = true; UI.CrosshairLines[2].BackgroundColor3 = cCol; UI.CrosshairLines[2].Size = UDim2.fromOffset(thick, len); UI.CrosshairLines[2].Position = UDim2.fromOffset(cx.X, cx.Y + g + len * 0.5)
+		UI.CrosshairLines[3].Visible = true; UI.CrosshairLines[3].BackgroundColor3 = cCol; UI.CrosshairLines[3].Size = UDim2.fromOffset(len, thick); UI.CrosshairLines[3].Position = UDim2.fromOffset(cx.X - g - len * 0.5, cx.Y)
+		UI.CrosshairLines[4].Visible = true; UI.CrosshairLines[4].BackgroundColor3 = cCol; UI.CrosshairLines[4].Size = UDim2.fromOffset(len, thick); UI.CrosshairLines[4].Position = UDim2.fromOffset(cx.X + g + len * 0.5, cx.Y)
 
 		if GetSetting("CustomCrosshair", "CenterDot") then
-			CrosshairDot.Visible = true
-			CrosshairDot.BackgroundColor3 = cCol
-			CrosshairDot.Size = UDim2.fromOffset(thick + 1, thick + 1)
-			CrosshairDot.Position = UDim2.fromOffset(cx.X, cx.Y)
+			UI.CrosshairDot.Visible = true
+			UI.CrosshairDot.BackgroundColor3 = cCol
+			UI.CrosshairDot.Size = UDim2.fromOffset(thick + 1, thick + 1)
+			UI.CrosshairDot.Position = UDim2.fromOffset(cx.X, cx.Y)
 		else
-			CrosshairDot.Visible = false
+			UI.CrosshairDot.Visible = false
 		end
 	else
-		for i = 1, 4 do CrosshairLines[i].Visible = false end
-		CrosshairDot.Visible = false
+		for i = 1, 4 do UI.CrosshairLines[i].Visible = false end
+		UI.CrosshairDot.Visible = false
 	end
 
 	-- TargetHUD (supports Player or Bot target)
 	local hudTarget = target
 	if Modules.TargetHUD.Enabled and (GetSetting("TargetHUD", "Mode") == "Crosshair") and not hudTarget and not State.LockedBot and Camera then
 		local vp = Camera.ViewportSize
-		hudTarget = FindCrosshairTarget(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
+		hudTarget = TargetSys.FindCrosshairTarget(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
 	end
 	local hChar = hudTarget and hudTarget.Character
 	local hRoot = hChar and hChar:FindFirstChild("HumanoidRootPart")
-	if Modules.TargetHUD.Enabled and hudTarget and IsCharacterAlive(hudTarget, hChar) and hRoot then
-		TargetHUD.Visible = true
+	if Modules.TargetHUD.Enabled and hudTarget and TargetSys.IsCharacterAlive(hudTarget, hChar) and hRoot then
+		UI.TargetHUD.Visible = true
 		local tHum = hChar:FindFirstChildOfClass("Humanoid")
 		local dist = myRootPos and math.floor((hRoot.Position - myRootPos).Magnitude) or 0
 		local hp = tHum and math.max(math.floor(tHum.Health + 0.5), 0) or 0
@@ -6440,10 +6446,10 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		targetHPSmooth = targetHPSmooth + (hpGoal - targetHPSmooth) * math.clamp(dt * 14, 0.08, 1)
 		targetHPTrail = targetHPTrail + (hpGoal - targetHPTrail) * math.clamp(dt * 4, 0.03, 1)
 
-		TargetNameLbl.Text = hudTarget.DisplayName
-		TargetSubLbl.Text = string.format("%d / %d HP  •  %dm", hp, maxHp, dist)
-		TargetHPFill.Size = UDim2.fromScale(targetHPSmooth, 1)
-		TargetHPTrail.Size = UDim2.fromScale(math.max(targetHPSmooth, targetHPTrail), 1)
+		UI.TargetNameLbl.Text = hudTarget.DisplayName
+		UI.TargetSubLbl.Text = string.format("%d / %d HP  •  %dm", hp, maxHp, dist)
+		UI.TargetHPFill.Size = UDim2.fromScale(targetHPSmooth, 1)
+		UI.TargetHPTrail.Size = UDim2.fromScale(math.max(targetHPSmooth, targetHPTrail), 1)
 
 		if lastTargetId ~= hudTarget.UserId then
 			lastTargetId = hudTarget.UserId
@@ -6451,11 +6457,11 @@ Track(RunService.RenderStepped:Connect(function(dt)
 			targetHPTrail = hpGoal
 			local cached = State.AvatarCache[hudTarget.UserId]
 			if cached then
-				TargetAvatar.Image = cached
-				TargetAvatar.BackgroundTransparency = 1
+				UI.TargetAvatar.Image = cached
+				UI.TargetAvatar.BackgroundTransparency = 1
 			else
-				TargetAvatar.Image = ""
-				TargetAvatar.BackgroundTransparency = 0.25
+				UI.TargetAvatar.Image = ""
+				UI.TargetAvatar.BackgroundTransparency = 0.25
 				local uid = hudTarget.UserId
 				task.spawn(function()
 					local ok, img = pcall(function()
@@ -6463,18 +6469,18 @@ Track(RunService.RenderStepped:Connect(function(dt)
 					end)
 					if not State.Unloaded and ok and img and img ~= "" then
 						State.AvatarCache[uid] = img
-						if lastTargetId == uid and TargetAvatar and TargetAvatar.Parent then
-							TargetAvatar.Image = img
-							TargetAvatar.BackgroundTransparency = 1
+						if lastTargetId == uid and UI.TargetAvatar and UI.TargetAvatar.Parent then
+							UI.TargetAvatar.Image = img
+							UI.TargetAvatar.BackgroundTransparency = 1
 						end
 					end
 				end)
 			end
 		end
 	elseif Modules.TargetHUD.Enabled and State.LockedBot then
-		local bRoot, _, _, bHp, bMaxHp = GetBotInfo(State.LockedBot, false)
+		local bRoot, _, _, bHp, bMaxHp = TargetSys.GetBotInfo(State.LockedBot, false)
 		if bRoot then
-			TargetHUD.Visible = true
+			UI.TargetHUD.Visible = true
 			local dist = myRootPos and math.floor((bRoot.Position - myRootPos).Magnitude) or 0
 			local hp = math.max(math.floor(bHp + 0.5), 0)
 			local maxHp = math.max(math.floor(bMaxHp + 0.5), 1)
@@ -6483,35 +6489,35 @@ Track(RunService.RenderStepped:Connect(function(dt)
 				lastTargetId = State.LockedBot
 				targetHPSmooth = hpGoal
 				targetHPTrail = hpGoal
-				TargetAvatar.Image = ""
-				TargetAvatar.BackgroundTransparency = 0.25
+				UI.TargetAvatar.Image = ""
+				UI.TargetAvatar.BackgroundTransparency = 0.25
 			else
 				targetHPSmooth = targetHPSmooth + (hpGoal - targetHPSmooth) * math.clamp(dt * 14, 0.08, 1)
 				targetHPTrail = targetHPTrail + (hpGoal - targetHPTrail) * math.clamp(dt * 4, 0.03, 1)
 			end
-			TargetNameLbl.Text = "[BOT] " .. State.LockedBot.Name
-			TargetSubLbl.Text = string.format("%d / %d HP  •  %dm", hp, maxHp, dist)
-			TargetHPFill.Size = UDim2.fromScale(targetHPSmooth, 1)
-			TargetHPTrail.Size = UDim2.fromScale(math.max(targetHPSmooth, targetHPTrail), 1)
+			UI.TargetNameLbl.Text = "[BOT] " .. State.LockedBot.Name
+			UI.TargetSubLbl.Text = string.format("%d / %d HP  •  %dm", hp, maxHp, dist)
+			UI.TargetHPFill.Size = UDim2.fromScale(targetHPSmooth, 1)
+			UI.TargetHPTrail.Size = UDim2.fromScale(math.max(targetHPSmooth, targetHPTrail), 1)
 		else
-			TargetHUD.Visible = false
+			UI.TargetHUD.Visible = false
 		end
 	else
-		TargetHUD.Visible = false
+		UI.TargetHUD.Visible = false
 	end
 
 	-- BlockReach 3D preview
-	local rPos, _, rGrid = GetReachTarget()
+	local rPos, _, rGrid = TargetSys.GetReachTarget()
 	if rPos then
-		ReachPreview.Transparency = 0.72
-		ReachPreview.Size = Vector3.new(rGrid, rGrid, rGrid)
-		ReachPreview.CFrame = CFrame.new(rPos)
-		ReachPreview.Color = th.Accent
-		ReachBox.Color3 = th.Bright
-		ReachBox.Visible = true
+		UI.ReachPreview.Transparency = 0.72
+		UI.ReachPreview.Size = Vector3.new(rGrid, rGrid, rGrid)
+		UI.ReachPreview.CFrame = CFrame.new(rPos)
+		UI.ReachPreview.Color = th.Accent
+		UI.ReachBox.Color3 = th.Bright
+		UI.ReachBox.Visible = true
 	else
-		ReachPreview.Transparency = 1
-		ReachBox.Visible = false
+		UI.ReachPreview.Transparency = 1
+		UI.ReachBox.Visible = false
 	end
 
 	-- KeyStrokes
@@ -6527,12 +6533,12 @@ Track(RunService.RenderStepped:Connect(function(dt)
 			cap.Label.TextColor3 = Glass.TextPrimary:Lerp(th.Bright, cap.Alpha)
 		end
 
-		UpdateKeyCap(KeyCapFrames.W, UserInputService:IsKeyDown(Enum.KeyCode.W))
-		UpdateKeyCap(KeyCapFrames.A, UserInputService:IsKeyDown(Enum.KeyCode.A))
-		UpdateKeyCap(KeyCapFrames.S, UserInputService:IsKeyDown(Enum.KeyCode.S))
-		UpdateKeyCap(KeyCapFrames.D, UserInputService:IsKeyDown(Enum.KeyCode.D))
-		UpdateKeyCap(KeyCapFrames.LMB, UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
-		UpdateKeyCap(KeyCapFrames.RMB, UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
+		UpdateKeyCap(UI.KeyCapFrames.W, UserInputService:IsKeyDown(Enum.KeyCode.W))
+		UpdateKeyCap(UI.KeyCapFrames.A, UserInputService:IsKeyDown(Enum.KeyCode.A))
+		UpdateKeyCap(UI.KeyCapFrames.S, UserInputService:IsKeyDown(Enum.KeyCode.S))
+		UpdateKeyCap(UI.KeyCapFrames.D, UserInputService:IsKeyDown(Enum.KeyCode.D))
+		UpdateKeyCap(UI.KeyCapFrames.LMB, UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+		UpdateKeyCap(UI.KeyCapFrames.RMB, UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
 	end
 
 	-- FPS, Ping, Coords
@@ -6545,12 +6551,12 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		State.PingMs = ping
 		State.PingSec = math.clamp(ping / 1000, 0, 0.5)
 		if Modules.WatermarkHUD.Enabled then
-			UpdateWatermarkText(math.floor(fpsSmooth + 0.5), ping)
+			UI.UpdateWatermarkText(math.floor(fpsSmooth + 0.5), ping)
 		end
 		if Modules.CoordsHud.Enabled and myRootPos and Camera then
 			local look = Camera.CFrame.LookVector
 			local ang = math.deg(math.atan2(look.X, -look.Z)) % 360
-			CoordsText.Text = string.format(
+			UI.CoordsText.Text = string.format(
 				"XYZ: %d, %d, %d  [%s]",
 				math.floor(myRootPos.X), math.floor(myRootPos.Y), math.floor(myRootPos.Z),
 				Cardinals[(math.floor((ang + 22.5) / 45) % 8) + 1]
@@ -6564,7 +6570,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	local rRange = radarOn and (GetSetting("RadarHUD", "Range") or 180) or 180
 	local hx, hy, maxR = 0, 0, 0
 	if radarOn then
-		hx, hy = RadarBox.AbsoluteSize.X * 0.5, RadarBox.AbsoluteSize.Y * 0.5
+		hx, hy = UI.RadarBox.AbsoluteSize.X * 0.5, UI.RadarBox.AbsoluteSize.Y * 0.5
 		maxR = math.min(hx, hy) - 5
 	end
 
@@ -6574,7 +6580,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 			if radarOn and maxR > 4 then
 				local c = p.Character
 				local r = c and c:FindFirstChild("HumanoidRootPart")
-				if IsCharacterAlive(p, c) and r then
+				if TargetSys.IsCharacterAlive(p, c) and r then
 					local blip = State.RadarBlips[p]
 					if not blip or not blip.Parent then
 						blip = Instance.new("Frame")
@@ -6582,7 +6588,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 						blip.Size = UDim2.fromOffset(5, 5)
 						blip.BorderSizePixel = 0
 						blip.ZIndex = 7
-						blip.Parent = RadarBox
+						blip.Parent = UI.RadarBox
 						AddCorner(blip, 99)
 						State.RadarBlips[p] = blip
 					end
@@ -6590,7 +6596,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 					local vec = Vector2.new((rel.X / rRange) * maxR, (rel.Z / rRange) * maxR)
 					if vec.Magnitude > maxR then vec = vec.Unit * maxR end
 					blip.Visible = true
-					blip.BackgroundColor3 = (p == State.LockedTarget) and Color3.fromRGB(244, 63, 94) or (IsTeammate(p) and Color3.fromRGB(52, 211, 153) or th.Bright)
+					blip.BackgroundColor3 = (p == State.LockedTarget) and Color3.fromRGB(244, 63, 94) or (TargetSys.IsTeammate(p) and Color3.fromRGB(52, 211, 153) or th.Bright)
 					blip.Position = UDim2.fromOffset(hx + vec.X, hy + vec.Y)
 				elseif State.RadarBlips[p] then
 					State.RadarBlips[p].Visible = false
@@ -6599,24 +6605,24 @@ Track(RunService.RenderStepped:Connect(function(dt)
 				State.RadarBlips[p].Visible = false
 			end
 
-			UpdateESP(p, myRootPos, th)
+			Esp.UpdateESP(p, myRootPos, th)
 		end
 	end
-	UpdateBotsESP(myRootPos, th)
+	Esp.UpdateBotsESP(myRootPos, th)
 end))
 
 -- Auto-load saved/synced config silently on startup, and ensure initial config file is synced
-if not LoadConfig(true) and GetSetting("ConfigManager", "AutoSave") then
-	SaveConfig(true)
+if not Cfg.Load(true) and GetSetting("ConfigManager", "AutoSave") then
+	Cfg.Save(true)
 end
-RefreshFOVCircle()
+UI.RefreshFOVCircle()
 if Modules.MenuBlur.Enabled and State.MenuOpen then
-	MenuBlur.Enabled = true
-	MenuBlur.Size = GetSetting("MenuBlur", "BlurSize") or 18
+	UI.MenuBlur.Enabled = true
+	UI.MenuBlur.Size = GetSetting("MenuBlur", "BlurSize") or 18
 else
-	MenuBlur.Enabled = false
-	MenuBlur.Size = 0
+	UI.MenuBlur.Enabled = false
+	UI.MenuBlur.Size = 0
 end
-SelectCategory("Combat", true)
-ApplyTheme()
-RefreshArrayList()
+UI.SelectCategory("Combat", true)
+UI.ApplyTheme()
+UI.RefreshArrayList()
