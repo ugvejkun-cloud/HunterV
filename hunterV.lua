@@ -111,6 +111,7 @@ local State = {
 	NoClipSavedCollide = setmetatable({}, { __mode = "k" }),
 	Connections = {},
 	PlayerData = {},
+	Friends = {},
 	ActiveTweens = {},
 	SlotTweens = {},
 	GlassBorders = {},
@@ -187,6 +188,11 @@ local I18n = {
 		ConfigClipUnsupported = "Clipboard API unavailable",
 		Radar = "RADAR",
 		Target = "Target",
+		FriendAdded = "Added friend: ",
+		FriendRemoved = "Removed friend: ",
+		FriendCleared = "Friends list cleared",
+		FriendNotFound = "Player / nick not found",
+		FriendEmpty = "Empty",
 	},
 	RU = {
 		Categories = {
@@ -230,6 +236,11 @@ local I18n = {
 		ConfigClipUnsupported = "Буфер обмена недоступен",
 		Radar = "РАДАР",
 		Target = "Цель",
+		FriendAdded = "Друг добавлен: ",
+		FriendRemoved = "Друг удалён: ",
+		FriendCleared = "Список друзей очищен",
+		FriendNotFound = "Игрок / ник не найден",
+		FriendEmpty = "Список пуст",
 	},
 }
 
@@ -728,6 +739,24 @@ RegisterModule({
 		{ Key = "HideLocal", Label = "Hide Local Spin", LabelRu = "Скрыть у себя", Type = "Toggle", Value = false },
 		{ Key = "PauseOnFire", Label = "Pause On Attack", LabelRu = "Пауза при атаке", Type = "Toggle", Value = true },
 		{ Key = "YawOffset", Label = "Base Yaw Offset", LabelRu = "Смещение угла", Type = "Slider", Min = -180, Max = 180, Value = 0, Dec = 0, Suf = "°" },
+	},
+})
+
+RegisterModule({
+	Id = "Friends",
+	Name = "Friends",
+	Category = "Combat",
+	Desc = "Ignores friends in Aim/AutoShot/Trigger & highlights them green in ESP.",
+	DescRu = "Игнорирует друзей в Aim/AutoShot/Trigger и подсвечивает зелёным в ESP.",
+	Default = true,
+	Settings = {
+		{ Key = "MiddleClick", Label = "Middle-Click Toggle", LabelRu = "СКМ (Колёсико) на игрока", Type = "Toggle", Value = true },
+		{ Key = "HighlightESP", Label = "Green Friend ESP", LabelRu = "Подсветка друзей (ESP)", Type = "Toggle", Value = true },
+		{ Key = "FriendNick", Label = "Friend Nickname", LabelRu = "Ник друга", Type = "TextBox", Value = "", Placeholder = "Nick (or empty = crosshair)...", PlaceholderRu = "Ник (или пусто = под прицелом)...", SkipSave = true },
+		{ Key = "AddFriendBtn", Label = "Add Friend", LabelRu = "Добавить друга", Type = "Action", ActionId = "AddFriend" },
+		{ Key = "RemoveFriendBtn", Label = "Remove Friend", LabelRu = "Удалить друга", Type = "Action", ActionId = "RemoveFriend" },
+		{ Key = "ClearFriendsBtn", Label = "Clear Friends", LabelRu = "Очистить список", Type = "Action", ActionId = "ClearFriends" },
+		{ Key = "FriendListInfo", Label = "Friends", LabelRu = "Друзья", Type = "Info", Value = "", SkipSave = true },
 	},
 })
 
@@ -2576,6 +2605,14 @@ function Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 		hudData[k] = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
 	end
 
+	local friendsList = {}
+	for _, displayNick in pairs(State.Friends) do
+		if type(displayNick) == "string" and displayNick ~= "" then
+			table.insert(friendsList, displayNick)
+		end
+	end
+	table.sort(friendsList, function(a, b) return string.lower(a) < string.lower(b) end)
+
 	State.WriteSeq += 1
 	local nowTs = overrideSavedAt or math.max(os.time(), State.LastSavedAt or 0)
 	return {
@@ -2589,6 +2626,7 @@ function Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 		ThemeIndex = State.ThemeIndex,
 		Modules = modsData,
 		HUD = hudData,
+		Friends = friendsList,
 	}
 end
 
@@ -2945,6 +2983,19 @@ function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 			end
 		end
 
+		if type(cfg.Friends) == "table" then
+			table.clear(State.Friends)
+			for k, v in pairs(cfg.Friends) do
+				local nick = (type(v) == "string" and v ~= "") and v or (type(k) == "string" and k or nil)
+				if nick then
+					local clean = nick:match("^%s*(.-)%s*$") or nick
+					if clean ~= "" then
+						State.Friends[string.lower(clean)] = clean
+					end
+				end
+			end
+		end
+
 		if Modules.LayoutMode then
 			for _, s in ipairs(Modules.LayoutMode.Settings) do
 				if s.Key == "Language" then s.Value = State.Lang end
@@ -2964,6 +3015,8 @@ function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 		warn("[HunterDLS Config] Apply error:", applyErr)
 		return false
 	end
+
+	if TargetSys.RefreshFriendsUI then TargetSys.RefreshFriendsUI() end
 
 	for _, entry in pairs(UI.CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
@@ -3138,12 +3191,16 @@ function Cfg.ResetAll()
 	end
 	State.ThemeIndex = 1
 	State.Lang = "RU"
+	table.clear(State.Friends)
+	if TargetSys.RefreshFriendsUI then TargetSys.RefreshFriendsUI() end
 	for _, mod in ipairs(ModuleOrder) do
 		for _, s in ipairs(mod.Settings) do
 			UI.SyncRuntimeSetting(mod, s, true, true)
 		end
 	end
 	State.IsLoadingConfig = false
+
+	if TargetSys.RefreshFriendsUI then TargetSys.RefreshFriendsUI() end
 
 	for _, entry in pairs(UI.CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
@@ -3701,6 +3758,8 @@ function UI.BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syn
 				h += 24 + 8
 			elseif s.Type == "TextBox" then
 				h += 30 + 8
+			elseif s.Type == "Info" then
+				h += 22 + 8
 			elseif s.Type == "Action" then
 				h += 28 + 8
 			end
@@ -4121,6 +4180,31 @@ function UI.BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syn
 				setting._userEdited = true
 			end))
 
+		elseif setting.Type == "Info" then
+			local infoLbl = Instance.new("TextLabel")
+			infoLbl.LayoutOrder = idx
+			infoLbl.Size = UDim2.new(1, 0, 0, 22)
+			infoLbl.BackgroundTransparency = 1
+			infoLbl.Font = Enum.Font.GothamMedium
+			infoLbl.TextSize = 10
+			infoLbl.TextColor3 = Glass.TextSecondary
+			infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+			infoLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			infoLbl.ZIndex = 15
+			infoLbl.Parent = bodyFrame
+
+			local function SyncInfo()
+				local prefix = UI.GetSettingLabel(setting)
+				if mod.Id == "Friends" and TargetSys.GetFriendsDisplayText then
+					infoLbl.Text = prefix .. ": " .. TargetSys.GetFriendsDisplayText()
+				else
+					infoLbl.Text = prefix .. ": " .. tostring(setting.Value or "")
+				end
+			end
+			SyncInfo()
+			table.insert(langUpdaters, SyncInfo)
+			table.insert(syncCallbacks, SyncInfo)
+
 		elseif setting.Type == "Action" then
 			local btn = Instance.new("TextButton")
 			btn.LayoutOrder = idx
@@ -4169,6 +4253,12 @@ function UI.BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syn
 					Cfg.ImportClipboard()
 				elseif setting.ActionId == "ResetAll" then
 					Cfg.ResetAll()
+				elseif setting.ActionId == "AddFriend" then
+					TargetSys.AddFriendFromUI()
+				elseif setting.ActionId == "RemoveFriend" then
+					TargetSys.RemoveFriendFromUI()
+				elseif setting.ActionId == "ClearFriends" then
+					TargetSys.ClearFriends()
 				end
 			end))
 		end
@@ -4488,6 +4578,8 @@ end
 UI.RenderCards = function()
 	if State.Unloaded then return end
 
+	if TargetSys.RefreshFriendsUI then TargetSys.RefreshFriendsUI() end
+
 	for _, entry in pairs(UI.CardCache) do
 		entry.Card.Parent = UI.CardPark
 	end
@@ -4665,6 +4757,160 @@ function TargetSys.IsTeammate(player)
 	if LocalPlayer.Neutral or player.Neutral then return false end
 	if not LocalPlayer.Team or not player.Team then return false end
 	return LocalPlayer.Team == player.Team
+end
+
+function TargetSys.IsFriend(player)
+	if not player or not Modules.Friends or not Modules.Friends.Enabled then return false end
+	if State.Friends[string.lower(player.Name)] ~= nil then return true end
+	return false
+end
+
+function TargetSys.GetFriendsDisplayText()
+	local names = {}
+	for _, disp in pairs(State.Friends) do
+		if type(disp) == "string" and disp ~= "" then
+			table.insert(names, disp)
+		end
+	end
+	if #names == 0 then
+		return L().FriendEmpty
+	end
+	table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
+	return table.concat(names, ", ")
+end
+
+function TargetSys.RefreshFriendsUI()
+	local entry = UI.CardCache["Friends"]
+	if entry and entry.SyncCallbacks then
+		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
+	end
+end
+
+function TargetSys.GetFriendNickSetting()
+	local m = Modules.Friends
+	if not m then return nil end
+	for _, s in ipairs(m.Settings) do
+		if s.Key == "FriendNick" then return s end
+	end
+	return nil
+end
+
+function TargetSys.ResolveOnlineNick(query)
+	local clean = tostring(query or ""):match("^%s*@?(.-)%s*$") or ""
+	if clean == "" then return "" end
+	local ql = string.lower(clean)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and string.lower(p.Name) == ql then
+			return p.Name
+		end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and (string.sub(string.lower(p.Name), 1, #ql) == ql or string.sub(string.lower(p.DisplayName), 1, #ql) == ql) then
+			return p.Name
+		end
+	end
+	return clean
+end
+
+function TargetSys.AddFriend(name, silent)
+	local resolved = TargetSys.ResolveOnlineNick(name)
+	if resolved == "" then
+		if not silent then UI.PushNotification("Friends", L().FriendNotFound, false, true) end
+		return false
+	end
+	State.Friends[string.lower(resolved)] = resolved
+	if State.LockedTarget and string.lower(State.LockedTarget.Name) == string.lower(resolved) then
+		State.LockedTarget = nil
+		State.LockedAimPos = nil
+		State.LockedTargetPart = nil
+	end
+	TargetSys.RefreshFriendsUI()
+	Cfg.ScheduleAutoSave(true)
+	if not silent then UI.PushNotification("Friends", L().FriendAdded .. resolved, true, true) end
+	return true
+end
+
+function TargetSys.RemoveFriend(name, silent)
+	local clean = tostring(name or ""):match("^%s*@?(.-)%s*$") or ""
+	if clean == "" then
+		if not silent then UI.PushNotification("Friends", L().FriendNotFound, false, true) end
+		return false
+	end
+	local ql = string.lower(clean)
+	local removedDisp = nil
+	if State.Friends[ql] then
+		removedDisp = State.Friends[ql]
+		State.Friends[ql] = nil
+	else
+		for k, v in pairs(State.Friends) do
+			if string.sub(k, 1, #ql) == ql then
+				removedDisp = v
+				State.Friends[k] = nil
+				break
+			end
+		end
+	end
+	if not removedDisp then
+		if not silent then UI.PushNotification("Friends", L().FriendNotFound, false, true) end
+		return false
+	end
+	TargetSys.RefreshFriendsUI()
+	Cfg.ScheduleAutoSave(true)
+	if not silent then UI.PushNotification("Friends", L().FriendRemoved .. removedDisp, false, true) end
+	return true
+end
+
+function TargetSys.ClearFriends()
+	table.clear(State.Friends)
+	TargetSys.RefreshFriendsUI()
+	Cfg.ScheduleAutoSave(true)
+	UI.PushNotification("Friends", L().FriendCleared, true, true)
+end
+
+function TargetSys.ToggleFriend(player)
+	if not player or player == LocalPlayer then return end
+	local key = string.lower(player.Name)
+	if State.Friends[key] then
+		TargetSys.RemoveFriend(player.Name)
+	else
+		TargetSys.AddFriend(player.Name)
+	end
+end
+
+function TargetSys.AddFriendFromUI()
+	local s = TargetSys.GetFriendNickSetting()
+	local txt = s and tostring(s.Value or ""):match("^%s*(.-)%s*$") or ""
+	if txt == "" and Camera then
+		local vp = Camera.ViewportSize
+		local tgt = State.LockedTarget or TargetSys.FindCrosshairTarget(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
+		if tgt then txt = tgt.Name end
+	end
+	if TargetSys.AddFriend(txt) and s then
+		s.Value = ""
+		if s._box and s._box.Parent then
+			s._settingProgrammatic = true
+			s._box.Text = ""
+			s._settingProgrammatic = false
+		end
+	end
+end
+
+function TargetSys.RemoveFriendFromUI()
+	local s = TargetSys.GetFriendNickSetting()
+	local txt = s and tostring(s.Value or ""):match("^%s*(.-)%s*$") or ""
+	if txt == "" and Camera then
+		local vp = Camera.ViewportSize
+		local tgt = TargetSys.FindCrosshairTarget(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
+		if tgt then txt = tgt.Name end
+	end
+	if TargetSys.RemoveFriend(txt) and s then
+		s.Value = ""
+		if s._box and s._box.Parent then
+			s._settingProgrammatic = true
+			s._box.Text = ""
+			s._settingProgrammatic = false
+		end
+	end
 end
 
 function TargetSys.HasActiveNeck(char, hum, head)
@@ -5202,6 +5448,7 @@ function TargetSys.ComputePredictedAimPos(entityKey, char, aimPart, pred, pingSy
 end
 
 function TargetSys.EvaluateTarget(player, center2D, maxFov, now)
+	if TargetSys.IsFriend(player) then return nil end
 	if GetSetting("AimAssist", "TeamCheck") and TargetSys.IsTeammate(player) then return nil end
 	local char = player.Character
 	if not TargetSys.IsCharacterAlive(player, char) then return nil end
@@ -5438,7 +5685,7 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 			if hit and hit.Instance then
 				local model = hit.Instance:FindFirstAncestorOfClass("Model")
 				local plr = model and Players:GetPlayerFromCharacter(model)
-				if plr and TargetSys.IsCharacterAlive(plr, model) and not (GetSetting("AutoShot", "TeamCheck") and TargetSys.IsTeammate(plr)) then
+				if plr and TargetSys.IsCharacterAlive(plr, model) and not TargetSys.IsFriend(plr) and not (GetSetting("AutoShot", "TeamCheck") and TargetSys.IsTeammate(plr)) then
 					TargetSys.FireWeapon(fireDelay)
 				end
 			end
@@ -5454,7 +5701,7 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 		if hit and hit.Instance then
 			local model = hit.Instance:FindFirstAncestorOfClass("Model")
 			local plr = model and Players:GetPlayerFromCharacter(model)
-			if plr and TargetSys.IsCharacterAlive(plr, model) and not (GetSetting("TriggerBot", "TeamCheck") and TargetSys.IsTeammate(plr)) then
+			if plr and TargetSys.IsCharacterAlive(plr, model) and not TargetSys.IsFriend(plr) and not (GetSetting("TriggerBot", "TeamCheck") and TargetSys.IsTeammate(plr)) then
 				TargetSys.FireWeapon(0.06)
 			end
 		end
@@ -5850,19 +6097,24 @@ function Esp.UpdateESP(player, myRootPos, th)
 	local head = char:FindFirstChild("Head")
 	local dist = myRootPos and math.floor((myRootPos - root.Position).Magnitude) or 0
 
+	local isFriend = TargetSys.IsFriend(player)
+	local friendHighlight = isFriend and GetSetting("Friends", "HighlightESP")
+
 	local espActive = Modules.PlayerESP.Enabled
-		and not (GetSetting("PlayerESP", "TeamCheck") and TargetSys.IsTeammate(player))
+		and (friendHighlight or not (GetSetting("PlayerESP", "TeamCheck") and TargetSys.IsTeammate(player)))
 		and dist <= (GetSetting("PlayerESP", "MaxDist") or 1500)
 
 	local tracerActive = Modules.Tracers.Enabled
-		and not (GetSetting("Tracers", "TeamCheck") and TargetSys.IsTeammate(player))
+		and (friendHighlight or not (GetSetting("Tracers", "TeamCheck") and TargetSys.IsTeammate(player)))
 		and dist <= (GetSetting("Tracers", "MaxDist") or 1500)
 
 	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
 	local hpColor = Color3.fromHSV(hpPct * 0.33, 0.80, 0.98)
 	local colorMode = GetSetting("PlayerESP", "ColorMode") or "Theme"
 	local col
-	if player == State.LockedTarget then
+	if friendHighlight then
+		col = Color3.fromRGB(52, 211, 153)
+	elseif player == State.LockedTarget then
 		col = Color3.fromRGB(244, 63, 94)
 	elseif colorMode == "Health" then
 		col = hpColor
@@ -5872,7 +6124,8 @@ function Esp.UpdateESP(player, myRootPos, th)
 		col = TargetSys.IsTeammate(player) and Color3.fromRGB(52, 211, 153) or th.Bright
 	end
 
-	Esp.RenderEntityESP(player, char, root, head, hpPct, hpColor, player.DisplayName, dist, col, {
+	local tagName = friendHighlight and ("[FRIEND] " .. player.DisplayName) or player.DisplayName
+	Esp.RenderEntityESP(player, char, root, head, hpPct, hpColor, tagName, dist, col, {
 		Active = espActive,
 		BoxStyle = GetSetting("PlayerESP", "BoxStyle") or "Corner",
 		BoxFill = GetSetting("PlayerESP", "BoxFill"),
@@ -6539,6 +6792,16 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 			if pos then TargetSys.SpawnBlock(pos, g, true) end
 		end
 	end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton3 then
+		if Modules.Friends and Modules.Friends.Enabled and GetSetting("Friends", "MiddleClick") and not State.MenuOpen and Camera then
+			local mPos = UserInputService:GetMouseLocation()
+			local tgt = TargetSys.FindCrosshairTarget(mPos)
+			if tgt then
+				TargetSys.ToggleFriend(tgt)
+			end
+		end
+	end
 end))
 
 local Cardinals = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
@@ -6936,7 +7199,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 					local vec = Vector2.new((rel.X / rRange) * maxR, (rel.Z / rRange) * maxR)
 					if vec.Magnitude > maxR then vec = vec.Unit * maxR end
 					blip.Visible = true
-					blip.BackgroundColor3 = (p == State.LockedTarget) and Color3.fromRGB(244, 63, 94) or (TargetSys.IsTeammate(p) and Color3.fromRGB(52, 211, 153) or th.Bright)
+					blip.BackgroundColor3 = TargetSys.IsFriend(p) and Color3.fromRGB(52, 211, 153) or ((p == State.LockedTarget) and Color3.fromRGB(244, 63, 94) or (TargetSys.IsTeammate(p) and Color3.fromRGB(52, 211, 153) or th.Bright))
 					blip.Position = UDim2.fromOffset(hx + vec.X, hy + vec.Y)
 				elseif State.RadarBlips[p] then
 					State.RadarBlips[p].Visible = false

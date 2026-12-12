@@ -1,4 +1,5 @@
 const MAX_PAYLOAD_BYTES = 262144; // 256 KB
+const GITHUB_REPO = "ugvejkun-cloud/HunterV";
 const BASE_HEADERS = {
 	"Content-Type": "application/json; charset=utf-8",
 	"Cache-Control": "no-store, no-cache, must-revalidate",
@@ -26,6 +27,36 @@ function makeAccountKey(name, uid) {
 	return `name:${normalizeName(name).toLowerCase()}`;
 }
 
+async function fetchLatestScript() {
+	let ref = "main";
+	try {
+		const commitRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/commits/main`, {
+			headers: {
+				"User-Agent": "HunterDLS-Worker/1.0",
+				Accept: "application/vnd.github+json",
+			},
+			cf: { cacheTtl: 0, cacheEverything: false },
+		});
+		if (commitRes.ok) {
+			const commitData = await commitRes.json();
+			if (commitData && typeof commitData.sha === "string" && commitData.sha.length >= 7) {
+				ref = commitData.sha;
+			}
+		}
+	} catch {}
+
+	const rawUrl = `https://raw.githubusercontent.com/${GITHUB_REPO}/${ref}/hunterV.lua`;
+	const rawRes = await fetch(rawUrl, {
+		headers: { "User-Agent": "HunterDLS-Worker/1.0" },
+		cf: { cacheTtl: 0, cacheEverything: false },
+	});
+	if (!rawRes.ok) {
+		return { ok: false, status: rawRes.status, ref };
+	}
+	const text = await rawRes.text();
+	return { ok: true, text, ref };
+}
+
 export default {
 	async fetch(request, env) {
 		if (request.method === "OPTIONS") {
@@ -38,6 +69,22 @@ export default {
 		try {
 			if (request.method === "GET" && (path === "/health" || path === "/")) {
 				return jsonResponse({ ok: true, service: "hunterdls-cfg" });
+			}
+
+			if (request.method === "GET" && (path === "/script" || path === "/hunterV.lua")) {
+				const res = await fetchLatestScript();
+				if (!res.ok) {
+					return jsonResponse({ ok: false, error: "upstream_failed", status: res.status }, 502);
+				}
+				return new Response(res.text, {
+					status: 200,
+					headers: {
+						"Content-Type": "text/plain; charset=utf-8",
+						"Cache-Control": "no-store, no-cache, must-revalidate",
+						"Access-Control-Allow-Origin": "*",
+						"X-Hunter-Ref": res.ref,
+					},
+				});
 			}
 
 			if (request.method === "GET" && (path === "/config" || path.startsWith("/config/"))) {
