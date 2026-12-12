@@ -49,8 +49,12 @@ end
 
 local CONFIG_USER_KEY = SanitizeConfigName(LocalPlayer.Name)
 local CONFIG_USER_ID = tonumber(LocalPlayer.UserId) or 0
+local CONFIG_FOLDER = "HunterDLS"
 local CONFIG_FILE = string.format("HunterDLS_Config_%s_%d.json", CONFIG_USER_KEY, CONFIG_USER_ID)
+local CONFIG_SHARED_FILE = "HunterDLS_SharedSync.json"
+local CONFIG_LEGACY_FILE = "HunterDLS_Config.json"
 local CONFIG_ATTR = string.format("HunterDLS_SavedConfig_%d", CONFIG_USER_ID)
+local CONFIG_SHARED_ATTR = "HunterDLS_SharedSyncConfig"
 
 local State = {
 	Unloaded = false,
@@ -70,9 +74,16 @@ local State = {
 	AimCenter2D = Vector2.zero,
 	PingMs = 0,
 	PingSec = 0,
-	MenuSlideY = 0,
-	TiltSmoothX = 0,
-	TiltSmoothY = 0,
+	SessionId = HttpService:GenerateGUID(false),
+	ConfigDirty = false,
+	IsLoadingConfig = false,
+	LastSavedAt = 0,
+	LastWriteSeq = 0,
+	WriteSeq = 0,
+	LastSyncedRaw = nil,
+	DiskWritable = nil,
+	LastSyncCheck = 0,
+	PendingHudPositions = nil,
 	LastShot = 0,
 	ScaffoldLockY = nil,
 	RingAngle = 0,
@@ -143,11 +154,16 @@ local I18n = {
 		Cleared = "All placed blocks cleared",
 		ResetDone = "Reset to defaults",
 		ReservedBind = "Reserved for Menu toggle",
-		ConfigSaved = "Config saved (@" .. LocalPlayer.Name .. ")",
-		ConfigLoaded = "Config loaded (@" .. LocalPlayer.Name .. ")",
+		ConfigSaved = "Config saved & synced (@" .. LocalPlayer.Name .. ")",
+		ConfigSavedMemory = "Saved in memory only (disk blocked)",
+		ConfigLoaded = "Config loaded & synced (@" .. LocalPlayer.Name .. ")",
 		ConfigMissing = "No config for @" .. LocalPlayer.Name,
 		ConfigWrongOwner = "Config locked to another user",
 		ConfigResetAll = "All settings reset",
+		ConfigCopied = "Config copied to clipboard",
+		ConfigImported = "Config imported & synced",
+		ConfigImportErr = "Clipboard has no valid config",
+		ConfigClipUnsupported = "Clipboard API unavailable",
 		Radar = "RADAR",
 		Target = "Target",
 	},
@@ -174,11 +190,16 @@ local I18n = {
 		Cleared = "Все блоки очищены",
 		ResetDone = "Сброшено по умолчанию",
 		ReservedBind = "Занято меню (RightShift)",
-		ConfigSaved = "Конфиг сохранён (@" .. LocalPlayer.Name .. ")",
+		ConfigSaved = "Конфиг сохранён и синхр. (@" .. LocalPlayer.Name .. ")",
+		ConfigSavedMemory = "Сохранено в память (диск недоступен)",
 		ConfigLoaded = "Конфиг загружен (@" .. LocalPlayer.Name .. ")",
 		ConfigMissing = "Нет конфига для @" .. LocalPlayer.Name,
 		ConfigWrongOwner = "Конфиг привязан к другому нику",
 		ConfigResetAll = "Все настройки сброшены",
+		ConfigCopied = "Конфиг скопирован в буфер",
+		ConfigImported = "Конфиг импортирован и синхр.",
+		ConfigImportErr = "В буфере нет валидного конфига",
+		ConfigClipUnsupported = "Буфер обмена недоступен",
 		Radar = "РАДАР",
 		Target = "Цель",
 	},
@@ -510,7 +531,7 @@ local function ClampToViewport(target, pos)
 	if not ScreenGui then return pos end
 	local vp = ScreenGui.AbsoluteSize
 	local sz = target.AbsoluteSize
-	if vp.X <= 0 or vp.Y <= 0 or sz.X <= 0 or sz.Y <= 0 then return pos end
+	if vp.X < 300 or vp.Y < 200 or sz.X <= 0 or sz.Y <= 0 then return pos end
 	local anchor = target.AnchorPoint
 	local minLeft, maxLeft = 4, math.max(4, vp.X - sz.X - 4)
 	local minTop, maxTop = 4, math.max(4, vp.Y - sz.Y - 4)
@@ -542,7 +563,7 @@ local function MakeDraggable(handle, target, checkFn, isHudWidget)
 	Track(UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			if dragging and isHudWidget and ScheduleAutoSave then
-				ScheduleAutoSave()
+				ScheduleAutoSave(true)
 			end
 			dragging = false
 		end
@@ -1051,14 +1072,17 @@ RegisterModule({
 	Id = "ConfigManager",
 	Name = "Config",
 	Category = "Settings",
-	Desc = "Save & load personal config (@" .. LocalPlayer.Name .. ").",
-	DescRu = "Личный конфиг (привязан к @" .. LocalPlayer.Name .. ").",
+	Desc = "Auto-save, multi-account sync & transfer (@" .. LocalPlayer.Name .. ").",
+	DescRu = "Автосохранение, синхронизация и перенос (@" .. LocalPlayer.Name .. ").",
 	Default = false,
 	HideToggle = true,
 	Settings = {
 		{ Key = "AutoSave", Label = "Auto-Save Changes", LabelRu = "Автосохранение", Type = "Toggle", Value = true },
-		{ Key = "SaveNow", Label = "Save Config Now", LabelRu = "Сохранить конфиг сейчас", Type = "Action", ActionId = "Save" },
-		{ Key = "LoadNow", Label = "Load Saved Config", LabelRu = "Загрузить конфиг", Type = "Action", ActionId = "Load" },
+		{ Key = "SharedSync", Label = "Sync Across Accounts", LabelRu = "Общая синхронизация", Type = "Toggle", Value = true },
+		{ Key = "SaveNow", Label = "Save & Sync Now", LabelRu = "Сохранить и синхр.", Type = "Action", ActionId = "Save" },
+		{ Key = "LoadNow", Label = "Load / Sync Config", LabelRu = "Загрузить / синхр.", Type = "Action", ActionId = "Load" },
+		{ Key = "ExportClip", Label = "Copy Config Code", LabelRu = "Копировать конфиг", Type = "Action", ActionId = "Export" },
+		{ Key = "ImportClip", Label = "Paste Config Code", LabelRu = "Вставить конфиг", Type = "Action", ActionId = "Import" },
 		{ Key = "ResetAll", Label = "Reset Everything", LabelRu = "Сбросить всё до нуля", Type = "Action", ActionId = "ResetAll" },
 	},
 })
@@ -1087,18 +1111,6 @@ RegisterModule({
 	Default = true,
 	Settings = {
 		{ Key = "BlurSize", Label = "Blur Strength", LabelRu = "Сила размытия", Type = "Slider", Min = 4, Max = 32, Value = 18, Dec = 0, Suf = "" },
-	},
-})
-
-RegisterModule({
-	Id = "Tilt3D",
-	Name = "Tilt3D",
-	Category = "Settings",
-	Desc = "Interactive iOS 3D parallax across glass layers.",
-	DescRu = "Интерактивный 3D параллакс слоёв Liquid Glass.",
-	Default = true,
-	Settings = {
-		{ Key = "Depth", Label = "Parallax Depth", LabelRu = "Глубина 3D", Type = "Slider", Min = 4, Max = 26, Value = 12, Dec = 0, Suf = "" },
 	},
 })
 
@@ -1871,24 +1883,6 @@ CardPark.Size = UDim2.fromOffset(0, 0)
 CardPark.Visible = false
 CardPark.Parent = WindowHolder
 
-local DepthBackLayer = Instance.new("Frame")
-DepthBackLayer.AnchorPoint = Vector2.new(0.5, 0.5)
-DepthBackLayer.Position = UDim2.fromScale(0.5, 0.5)
-DepthBackLayer.Size = UDim2.new(1, 2, 1, 2)
-DepthBackLayer.BackgroundColor3 = Theme().Dark
-DepthBackLayer.BackgroundTransparency = 0.78
-DepthBackLayer.BorderSizePixel = 0
-DepthBackLayer.ZIndex = 9
-DepthBackLayer.Parent = WindowHolder
-AddCorner(DepthBackLayer, 19)
-
-local DepthStroke = Instance.new("UIStroke")
-DepthStroke.Thickness = 1
-DepthStroke.Color = Theme().Bright
-DepthStroke.Transparency = 0.72
-DepthStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-DepthStroke.Parent = DepthBackLayer
-
 local MainWindow = Instance.new("Frame")
 MainWindow.Name = "HunterDLS_Main"
 MainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2312,7 +2306,128 @@ RightLayout.Parent = RightCol
 local NavButtons, CardCache = {}, {}
 local RenderCards, Unload, ApplyLanguage, ApplyTheme, ToggleModule, SyncRuntimeSetting
 
-local function SerializeConfig()
+local CLIP_PREFIX = "HUNTERDLS_CFG:"
+
+local function GetMemoryBank()
+	local okEnv, env = false, nil
+	if typeof(getgenv) == "function" then
+		okEnv, env = pcall(getgenv)
+	end
+	local rootTbl = (okEnv and type(env) == "table" and env) or shared
+	if type(rootTbl) ~= "table" then return nil end
+	if type(rootTbl.HunterDLS_ConfigBank) ~= "table" then
+		rootTbl.HunterDLS_ConfigBank = {}
+	end
+	return rootTbl.HunterDLS_ConfigBank
+end
+
+local function WriteDiskFile(relName, payload)
+	if typeof(writefile) ~= "function" then
+		State.DiskWritable = false
+		return false
+	end
+	local tried = {}
+	if typeof(makefolder) == "function" then
+		local okF, isF = false, false
+		if typeof(isfolder) == "function" then
+			okF, isF = pcall(isfolder, CONFIG_FOLDER)
+		end
+		if not (okF and isF) then
+			pcall(makefolder, CONFIG_FOLDER)
+			if typeof(isfolder) == "function" then
+				okF, isF = pcall(isfolder, CONFIG_FOLDER)
+			else
+				okF, isF = true, true
+			end
+		end
+		if okF and isF then
+			table.insert(tried, CONFIG_FOLDER .. "/" .. relName)
+		end
+	end
+	table.insert(tried, relName)
+
+	for _, path in ipairs(tried) do
+		local okW = pcall(writefile, path, payload)
+		if okW then
+			if typeof(readfile) == "function" then
+				local okR, verify = pcall(readfile, path)
+				if okR and verify == payload then
+					State.DiskWritable = true
+					return true
+				end
+			else
+				State.DiskWritable = true
+				return true
+			end
+		end
+	end
+	State.DiskWritable = false
+	return false
+end
+
+local function TryReadDisk(path)
+	if typeof(readfile) ~= "function" then return nil end
+	if typeof(isfile) == "function" then
+		local okE, exists = pcall(isfile, path)
+		if not okE or not exists then return nil end
+	end
+	local okR, data = pcall(readfile, path)
+	if okR and type(data) == "string" and #data > 2 then
+		return data
+	end
+	return nil
+end
+
+local function DecodeConfigPayload(raw)
+	if type(raw) ~= "string" or #raw < 2 then return nil, nil end
+	local clean = raw:match("^%s*(.-)%s*$") or raw
+	if string.sub(clean, 1, #CLIP_PREFIX) == CLIP_PREFIX then
+		clean = string.sub(clean, #CLIP_PREFIX + 1)
+	end
+	local okDec, cfg = pcall(function()
+		return HttpService:JSONDecode(clean)
+	end)
+	if not okDec or type(cfg) ~= "table" then return nil, nil end
+	if type(cfg.Modules) ~= "table" and type(cfg.HUD) ~= "table" and cfg.Lang == nil then
+		return nil, nil
+	end
+	return cfg, clean
+end
+
+local function IsPersonalOwnerMatch(cfg)
+	if type(cfg.OwnerUserId) == "number" and cfg.OwnerUserId ~= CONFIG_USER_ID then
+		return false
+	end
+	if type(cfg.OwnerName) == "string" and cfg.OwnerName ~= "" and string.lower(cfg.OwnerName) ~= string.lower(LocalPlayer.Name) then
+		return false
+	end
+	return true
+end
+
+local function IsNewerConfig(a, b)
+	if not b then return true end
+	local tA, tB = tonumber(a.SavedAt) or 0, tonumber(b.SavedAt) or 0
+	if tA ~= tB then return tA > tB end
+	local sA, sB = tonumber(a.WriteSeq) or 0, tonumber(b.WriteSeq) or 0
+	return sA > sB
+end
+
+local function ValidateSettingValue(s, val)
+	if s.Type == "Toggle" then
+		if type(val) == "boolean" then return val end
+	elseif s.Type == "Slider" then
+		if type(val) == "number" and val == val then
+			return math.clamp(val, s.Min, s.Max)
+		end
+	elseif s.Type == "Selector" then
+		for _, opt in ipairs(s.Options or {}) do
+			if opt == val then return val end
+		end
+	end
+	return s.Value
+end
+
+local function SerializeConfig(overrideSavedAt, overrideSeq)
 	local modsData = {}
 	for _, mod in ipairs(ModuleOrder) do
 		if not mod.IsAction then
@@ -2322,7 +2437,7 @@ local function SerializeConfig()
 			end
 			modsData[mod.Id] = {
 				Enabled = mod.Enabled,
-				Keybind = mod.Keybind and mod.Keybind.Name or nil,
+				Keybind = mod.Keybind and mod.Keybind.Name or "",
 				Settings = settingsMap,
 			}
 		end
@@ -2334,11 +2449,15 @@ local function SerializeConfig()
 		hudData[k] = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
 	end
 
+	State.WriteSeq += 1
+	local nowTs = overrideSavedAt or math.max(os.time(), State.LastSavedAt or 0)
 	return {
-		Version = 2,
+		Version = 3,
+		SessionId = State.SessionId,
 		OwnerName = LocalPlayer.Name,
 		OwnerUserId = CONFIG_USER_ID,
-		SavedAt = os.time(),
+		SavedAt = nowTs,
+		WriteSeq = overrideSeq or State.WriteSeq,
 		Lang = State.Lang,
 		ThemeIndex = State.ThemeIndex,
 		Modules = modsData,
@@ -2346,136 +2465,306 @@ local function SerializeConfig()
 	}
 end
 
-local function SaveConfig(silent)
+local function SaveConfig(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
 	if State.Unloaded then return false end
+	local cfgObj = SerializeConfig(overrideSavedAt, overrideSeq)
 	local ok, json = pcall(function()
-		return HttpService:JSONEncode(SerializeConfig())
+		return HttpService:JSONEncode(cfgObj)
 	end)
 	if not ok or not json then return false end
 
 	pcall(function()
 		LocalPlayer:SetAttribute(CONFIG_ATTR, json)
 	end)
+	local bank = GetMemoryBank()
+	if bank then
+		bank[CONFIG_FILE] = json
+	end
+	local diskOk = WriteDiskFile(CONFIG_FILE, json)
 
-	if typeof(writefile) == "function" then
+	if not skipSharedWrite and GetSetting("ConfigManager", "SharedSync") then
 		pcall(function()
-			writefile(CONFIG_FILE, json)
+			LocalPlayer:SetAttribute(CONFIG_SHARED_ATTR, json)
 		end)
+		if bank then
+			bank[CONFIG_SHARED_FILE] = json
+		end
+		WriteDiskFile(CONFIG_SHARED_FILE, json)
 	end
 
+	State.LastSavedAt = cfgObj.SavedAt
+	State.LastWriteSeq = cfgObj.WriteSeq
+	State.LastSyncedRaw = json
+	State.ConfigDirty = false
+
 	if not silent then
-		PushNotification("Config", L().ConfigSaved, true)
+		if typeof(writefile) == "function" and not diskOk then
+			PushNotification("Config", L().ConfigSavedMemory, false)
+		else
+			PushNotification("Config", L().ConfigSaved, true)
+		end
 	end
 	return true
 end
 
-ScheduleAutoSave = function()
-	if State.Unloaded or not GetSetting("ConfigManager", "AutoSave") then return end
+ScheduleAutoSave = function(immediate)
+	State.ConfigDirty = true
+	if State.Unloaded or State.IsLoadingConfig or not GetSetting("ConfigManager", "AutoSave") then return end
 	State.AutoSaveSerial += 1
+	if immediate then
+		SaveConfig(true)
+		return
+	end
 	local serial = State.AutoSaveSerial
-	task.delay(1.0, function()
-		if not State.Unloaded and State.AutoSaveSerial == serial and GetSetting("ConfigManager", "AutoSave") then
+	task.delay(0.25, function()
+		if not State.Unloaded and not State.IsLoadingConfig and State.AutoSaveSerial == serial and GetSetting("ConfigManager", "AutoSave") then
 			SaveConfig(true)
 		end
 	end)
 end
 
-local function LoadConfig(silent)
-	if State.Unloaded then return false end
-	local raw = nil
-	if typeof(isfile) == "function" and typeof(readfile) == "function" then
-		local ok, exists = pcall(isfile, CONFIG_FILE)
-		if ok and exists then
-			local okR, data = pcall(readfile, CONFIG_FILE)
-			if okR and type(data) == "string" and #data > 2 then
-				raw = data
-			end
+local function CollectCandidates(relName, attrName, requireOwner)
+	local found = {}
+	local bank = GetMemoryBank()
+	local sources = {
+		TryReadDisk(CONFIG_FOLDER .. "/" .. relName),
+		TryReadDisk(relName),
+		bank and bank[relName] or nil,
+		attrName and LocalPlayer:GetAttribute(attrName) or nil,
+	}
+	for _, raw in ipairs(sources) do
+		local cfg, cleanRaw = DecodeConfigPayload(raw)
+		if cfg and (not requireOwner or IsPersonalOwnerMatch(cfg)) then
+			table.insert(found, { Cfg = cfg, Raw = cleanRaw })
 		end
 	end
-	if not raw then
-		local attr = LocalPlayer:GetAttribute(CONFIG_ATTR)
-		if type(attr) == "string" and #attr > 2 then
-			raw = attr
+	return found
+end
+
+local function PickBestCandidate(respectCurrentSharedSetting)
+	local personalList = CollectCandidates(CONFIG_FILE, CONFIG_ATTR, true)
+	local bestPersonal = nil
+	for _, item in ipairs(personalList) do
+		if not bestPersonal or IsNewerConfig(item.Cfg, bestPersonal.Cfg) then
+			bestPersonal = item
 		end
 	end
-	if not raw then
-		if not silent then PushNotification("Config", L().ConfigMissing, false) end
-		return false
+
+	local sharedOffInPersonal = bestPersonal
+		and bestPersonal.Cfg.Modules
+		and bestPersonal.Cfg.Modules.ConfigManager
+		and bestPersonal.Cfg.Modules.ConfigManager.Settings
+		and (bestPersonal.Cfg.Modules.ConfigManager.Settings.SharedSync == false)
+	local allowShared = not sharedOffInPersonal
+	if respectCurrentSharedSetting and GetSetting("ConfigManager", "SharedSync") == false then
+		allowShared = false
 	end
 
-	local okDec, cfg = pcall(function()
-		return HttpService:JSONDecode(raw)
-	end)
-	if not okDec or type(cfg) ~= "table" then
-		if not silent then PushNotification("Config", L().ConfigMissing, false) end
-		return false
-	end
-
-	if (type(cfg.OwnerUserId) == "number" and cfg.OwnerUserId ~= CONFIG_USER_ID)
-		or (type(cfg.OwnerName) == "string" and cfg.OwnerName ~= "" and string.lower(cfg.OwnerName) ~= string.lower(LocalPlayer.Name)) then
-		if not silent then PushNotification("Config", L().ConfigWrongOwner, false) end
-		return false
-	end
-
-	if cfg.Lang == "RU" or cfg.Lang == "EN" then
-		State.Lang = cfg.Lang
-	end
-	if type(cfg.ThemeIndex) == "number" and Themes[cfg.ThemeIndex] then
-		State.ThemeIndex = cfg.ThemeIndex
-	end
-
-	if type(cfg.HUD) == "table" then
-		for k, arr in pairs(cfg.HUD) do
-			local frame = HUDWidgets[k]
-			if frame and type(arr) == "table" and #arr == 4 then
-				frame.Position = ClampToViewport(frame, UDim2.new(arr[1], arr[2], arr[3], arr[4]))
+	local bestShared = nil
+	if allowShared then
+		local sharedList = CollectCandidates(CONFIG_SHARED_FILE, CONFIG_SHARED_ATTR, false)
+		for _, item in ipairs(sharedList) do
+			if not bestShared or IsNewerConfig(item.Cfg, bestShared.Cfg) then
+				bestShared = item
 			end
 		end
 	end
 
-	if type(cfg.Modules) == "table" then
-		for modId, mCfg in pairs(cfg.Modules) do
-			local mod = Modules[modId]
-			if mod and type(mCfg) == "table" then
-				if type(mCfg.Settings) == "table" then
-					for _, s in ipairs(mod.Settings) do
-						local savedV = mCfg.Settings[s.Key]
-						if savedV ~= nil then
-							s.Value = savedV
-						end
+	if bestPersonal and bestShared then
+		if IsNewerConfig(bestShared.Cfg, bestPersonal.Cfg) then
+			return bestShared, true
+		end
+		return bestPersonal, false
+	elseif bestPersonal then
+		return bestPersonal, false
+	elseif bestShared then
+		return bestShared, true
+	end
+
+	local legacyList = CollectCandidates(CONFIG_LEGACY_FILE, nil, true)
+	local bestLegacy = nil
+	for _, item in ipairs(legacyList) do
+		if not bestLegacy or IsNewerConfig(item.Cfg, bestLegacy.Cfg) then
+			bestLegacy = item
+		end
+	end
+	return bestLegacy, bestLegacy ~= nil
+end
+
+local function ApplyConfigTable(cfg, raw, silent, fromLiveSync)
+	if State.Unloaded or type(cfg) ~= "table" then return false end
+	State.IsLoadingConfig = true
+
+	local okApply = pcall(function()
+		if cfg.Lang == "RU" or cfg.Lang == "EN" then
+			State.Lang = cfg.Lang
+		elseif cfg.Modules and cfg.Modules.LayoutMode and cfg.Modules.LayoutMode.Settings then
+			local lVal = cfg.Modules.LayoutMode.Settings.Language
+			if lVal == "RU" or lVal == "EN" then State.Lang = lVal end
+		end
+
+		if type(cfg.ThemeIndex) == "number" and Themes[cfg.ThemeIndex] then
+			State.ThemeIndex = cfg.ThemeIndex
+		elseif cfg.Modules and cfg.Modules.LayoutMode and cfg.Modules.LayoutMode.Settings then
+			local tShort = cfg.Modules.LayoutMode.Settings.Theme
+			for idx, thEntry in ipairs(Themes) do
+				if thEntry.Short == tShort then
+					State.ThemeIndex = idx
+					break
+				end
+			end
+		end
+
+		if type(cfg.HUD) == "table" then
+			local vpReady = ScreenGui and ScreenGui.AbsoluteSize.X >= 300 and ScreenGui.AbsoluteSize.Y >= 200
+			State.PendingHudPositions = (not vpReady) and {} or nil
+			for k, arr in pairs(cfg.HUD) do
+				local frame = HUDWidgets[k]
+				if frame and type(arr) == "table" and #arr == 4
+					and type(arr[1]) == "number" and type(arr[2]) == "number"
+					and type(arr[3]) == "number" and type(arr[4]) == "number" then
+					local rawPos = UDim2.new(arr[1], arr[2], arr[3], arr[4])
+					if vpReady then
+						frame.Position = ClampToViewport(frame, rawPos)
+					else
+						frame.Position = rawPos
+						State.PendingHudPositions[k] = rawPos
 					end
 				end
-				if mCfg.Keybind and Enum.KeyCode[mCfg.Keybind] then
-					mod.Keybind = Enum.KeyCode[mCfg.Keybind]
-				elseif mCfg.Keybind == nil then
-					mod.Keybind = nil
-				end
-				if type(mCfg.Enabled) == "boolean" and not mod.HideToggle and not mod.IsAction then
-					ToggleModule(mod.Id, mCfg.Enabled, true)
+			end
+		end
+
+		if type(cfg.Modules) == "table" then
+			for modId, mCfg in pairs(cfg.Modules) do
+				local mod = Modules[modId]
+				if mod and type(mCfg) == "table" then
+					if type(mCfg.Settings) == "table" then
+						for _, s in ipairs(mod.Settings) do
+							local savedV = mCfg.Settings[s.Key]
+							if savedV ~= nil then
+								s.Value = ValidateSettingValue(s, savedV)
+							end
+						end
+					end
+					if type(mCfg.Keybind) == "string" then
+						if mCfg.Keybind ~= "" and Enum.KeyCode[mCfg.Keybind] then
+							mod.Keybind = Enum.KeyCode[mCfg.Keybind]
+						elseif mCfg.Keybind == "" then
+							mod.Keybind = nil
+						end
+					elseif mCfg.Keybind == nil and cfg.Version and cfg.Version < 3 then
+						mod.Keybind = nil
+					end
+					if type(mCfg.Enabled) == "boolean" and not mod.HideToggle and not mod.IsAction then
+						ToggleModule(mod.Id, mCfg.Enabled, true)
+					end
 				end
 			end
 		end
-	end
 
-	-- Refresh cached UI controls if already constructed
+		if Modules.LayoutMode then
+			for _, s in ipairs(Modules.LayoutMode.Settings) do
+				if s.Key == "Language" then s.Value = State.Lang end
+				if s.Key == "Theme" then s.Value = Themes[State.ThemeIndex].Short end
+			end
+		end
+
+		for _, mod in ipairs(ModuleOrder) do
+			for _, s in ipairs(mod.Settings) do
+				SyncRuntimeSetting(mod, s, true, true)
+			end
+		end
+	end)
+
+	State.IsLoadingConfig = false
+	if not okApply then return false end
+
 	for _, entry in pairs(CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
 		if entry.BindBtn then
 			local m = Modules[entry.ModId]
-			entry.BindBtn.Text = (m and m.Keybind) and m.Keybind.Name or L().None
+			local bt = (m and m.Keybind) and m.Keybind.Name or L().None
+			entry.BindBtn.Text = bt
+			local bsz = TextService:GetTextSize(bt, 9, Enum.Font.GothamMedium, Vector2.new(120, 18))
+			entry.BindBtn.Size = UDim2.fromOffset(math.clamp(math.ceil(bsz.X) + 16, 44, 76), 19)
 		end
 	end
 
 	ApplyLanguage()
 	ApplyTheme()
 	RefreshArrayList()
+
+	State.LastSavedAt = cfg.SavedAt or os.time()
+	State.LastWriteSeq = tonumber(cfg.WriteSeq) or 0
+	State.WriteSeq = math.max(State.WriteSeq or 0, State.LastWriteSeq)
+	State.LastSyncedRaw = raw
+	State.ConfigDirty = false
+
+	if fromLiveSync then
+		SaveConfig(true, true, cfg.SavedAt, cfg.WriteSeq)
+	end
+
 	if not silent then
 		PushNotification("Config", L().ConfigLoaded, true)
 	end
 	return true
 end
 
+local function LoadConfig(silent, respectSharedFlag)
+	if State.Unloaded then return false end
+	local best, wasFromSharedOrLegacy = PickBestCandidate(respectSharedFlag)
+	if not best then
+		if not silent then PushNotification("Config", L().ConfigMissing, false) end
+		return false
+	end
+	return ApplyConfigTable(best.Cfg, best.Raw, silent, wasFromSharedOrLegacy)
+end
+
+local function ExportConfigToClipboard()
+	local copyFn = (typeof(setclipboard) == "function" and setclipboard) or (typeof(toclipboard) == "function" and toclipboard)
+	if not copyFn then
+		PushNotification("Config", L().ConfigClipUnsupported, false)
+		return false
+	end
+	local ok, json = pcall(function()
+		return HttpService:JSONEncode(SerializeConfig())
+	end)
+	if not ok or not json then return false end
+	local okCopy = pcall(copyFn, CLIP_PREFIX .. json)
+	if okCopy then
+		PushNotification("Config", L().ConfigCopied, true)
+		return true
+	end
+	PushNotification("Config", L().ConfigClipUnsupported, false)
+	return false
+end
+
+local function ImportConfigFromClipboard()
+	if typeof(getclipboard) ~= "function" then
+		PushNotification("Config", L().ConfigClipUnsupported, false)
+		return false
+	end
+	local okRead, clipText = pcall(getclipboard)
+	if not okRead or type(clipText) ~= "string" then
+		PushNotification("Config", L().ConfigImportErr, false)
+		return false
+	end
+	local cfg, cleanRaw = DecodeConfigPayload(clipText)
+	if not cfg then
+		PushNotification("Config", L().ConfigImportErr, false)
+		return false
+	end
+	if ApplyConfigTable(cfg, cleanRaw, true, false) then
+		SaveConfig(true)
+		PushNotification("Config", L().ConfigImported, true)
+		return true
+	end
+	PushNotification("Config", L().ConfigImportErr, false)
+	return false
+end
+
 local function ResetAllConfig()
+	State.IsLoadingConfig = true
 	for _, mod in ipairs(ModuleOrder) do
 		for _, s in ipairs(mod.Settings) do
 			s.Value = s.DefaultValue
@@ -2487,11 +2776,21 @@ local function ResetAllConfig()
 	end
 	State.ThemeIndex = 1
 	State.Lang = "RU"
+	for _, mod in ipairs(ModuleOrder) do
+		for _, s in ipairs(mod.Settings) do
+			SyncRuntimeSetting(mod, s, true, true)
+		end
+	end
+	State.IsLoadingConfig = false
+
 	for _, entry in pairs(CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
 		if entry.BindBtn then
 			local m = Modules[entry.ModId]
-			entry.BindBtn.Text = (m and m.Keybind) and m.Keybind.Name or L().None
+			local bt = (m and m.Keybind) and m.Keybind.Name or L().None
+			entry.BindBtn.Text = bt
+			local bsz = TextService:GetTextSize(bt, 9, Enum.Font.GothamMedium, Vector2.new(120, 18))
+			entry.BindBtn.Size = UDim2.fromOffset(math.clamp(math.ceil(bsz.X) + 16, 44, 76), 19)
 		end
 	end
 	ApplyLanguage()
@@ -2662,8 +2961,6 @@ ApplyTheme = function()
 	BrandHex.SetColor(th.Accent)
 	WatermarkLogo.SetColor(th.Accent)
 
-	Tween(DepthBackLayer, { BackgroundColor3 = th.Dark }, 0.24)
-	Tween(DepthStroke, { Color = th.Bright }, 0.24)
 	Tween(MeshWashTop, { BackgroundColor3 = th.Glow }, 0.24)
 	Tween(MeshWashBottom, { BackgroundColor3 = th.Bright }, 0.24)
 	Tween(ThemeDot, { BackgroundColor3 = th.Bright }, 0.20)
@@ -2918,13 +3215,6 @@ ToggleModule = function(modId, forceState, silent)
 		else
 			TweenSlot("MenuBlur", MenuBlur, { Size = 0 }, 0.16)
 		end
-	elseif modId == "Tilt3D" and not mod.Enabled then
-		State.TiltSmoothX = 0
-		State.TiltSmoothY = 0
-		MainWindow.Position = UDim2.new(0.5, 0, 0.5, State.MenuSlideY)
-		DepthBackLayer.Position = MainWindow.Position
-		MeshGradTop.Offset = Vector2.zero
-		MeshGradBottom.Offset = Vector2.zero
 	end
 
 	local vis = CardCache[modId]
@@ -2963,7 +3253,7 @@ ToggleModule = function(modId, forceState, silent)
 	end
 end
 
-SyncRuntimeSetting = function(mod, setting)
+SyncRuntimeSetting = function(mod, setting, skipSave, skipRender)
 	if mod.Id == "AimAssist" then
 		FOVCircle.Visible = Modules.AimAssist.Enabled and GetSetting("AimAssist", "ShowFOV")
 		FOVCircle.BackgroundTransparency = GetSetting("AimAssist", "FOVFill") and 0.90 or 1
@@ -2979,20 +3269,25 @@ SyncRuntimeSetting = function(mod, setting)
 	elseif mod.Id == "LayoutMode" then
 		if setting.Key == "Language" then
 			State.Lang = setting.Value
-			ApplyLanguage()
+			if not skipRender then ApplyLanguage() end
 		elseif setting.Key == "Columns" then
-			RenderCards()
+			if not skipRender then RenderCards() end
 		elseif setting.Key == "Theme" then
 			for idx, thEntry in ipairs(Themes) do
 				if thEntry.Short == setting.Value then
 					State.ThemeIndex = idx
-					ApplyTheme()
+					if not skipRender then ApplyTheme() end
 					break
 				end
 			end
 		end
+	elseif mod.Id == "ConfigManager" and setting.Key == "AutoSave" and setting.Value and not skipSave then
+		SaveConfig(true)
+		return
 	end
-	ScheduleAutoSave()
+	if not skipSave then
+		ScheduleAutoSave(false)
+	end
 end
 
 local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syncCallbacks, onHeightChanged)
@@ -3166,6 +3461,7 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 				if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
 					dragging = false
 					Tween(thumb, { Size = UDim2.fromOffset(12, 12) }, 0.12)
+					ScheduleAutoSave(true)
 				end
 			end))
 
@@ -3429,7 +3725,11 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 				if setting.ActionId == "Save" then
 					SaveConfig(false)
 				elseif setting.ActionId == "Load" then
-					LoadConfig(false)
+					LoadConfig(false, true)
+				elseif setting.ActionId == "Export" then
+					ExportConfigToClipboard()
+				elseif setting.ActionId == "Import" then
+					ImportConfigFromClipboard()
 				elseif setting.ActionId == "ResetAll" then
 					ResetAllConfig()
 				end
@@ -3481,7 +3781,7 @@ local function BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, 
 				vis.BindBtn.TextColor3 = Glass.TextSecondary
 			end
 			PushNotification(mod.Name, L().ResetDone, true)
-			ScheduleAutoSave()
+			ScheduleAutoSave(true)
 		end))
 	end
 
@@ -4091,7 +4391,20 @@ end
 Track(Players.PlayerAdded:Connect(function(p)
 	if p ~= LocalPlayer then WatchPlayer(p) end
 end))
-Track(Players.PlayerRemoving:Connect(CleanupPlayerData))
+Track(Players.PlayerRemoving:Connect(function(p)
+	if p == LocalPlayer then
+		if not State.Unloaded and GetSetting("ConfigManager", "AutoSave") then
+			SaveConfig(true)
+		end
+		return
+	end
+	CleanupPlayerData(p)
+end))
+Track(LocalPlayer.AncestryChanged:Connect(function(_, parent)
+	if not parent and not State.Unloaded and GetSetting("ConfigManager", "AutoSave") then
+		SaveConfig(true)
+	end
+end))
 
 local localJumpConn = nil
 local function BindLocalCharacter(char)
@@ -5225,6 +5538,7 @@ local function SetMenuOpen(open)
 		State.ListeningBindFor = nil
 		if SearchBox:IsFocused() then SearchBox:ReleaseFocus() end
 		local tw = TweenSlot("MenuScale", MenuScale, { Scale = 0.95 }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		TweenSlot("MenuPos", MainWindow, { Position = UDim2.new(0.5, 0, 0.5, 8) }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
 		TweenSlot("MenuBlur", MenuBlur, { Size = 0 }, 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
 		if tw then
 			local c
@@ -5240,12 +5554,11 @@ local function SetMenuOpen(open)
 			MenuBlur.Enabled = false
 		end
 	else
-		State.MenuSlideY = 12
-		MainWindow.Position = UDim2.new(0.5, State.TiltSmoothX, 0.5, State.TiltSmoothY + State.MenuSlideY)
-		DepthBackLayer.Position = MainWindow.Position
+		MainWindow.Position = UDim2.new(0.5, 0, 0.5, 10)
 		WindowHolder.Visible = true
 		MenuScale.Scale = 0.95
 		TweenSlot("MenuScale", MenuScale, { Scale = 1 }, 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		TweenSlot("MenuPos", MainWindow, { Position = UDim2.fromScale(0.5, 0.5) }, 0.24, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
 		if Modules.MenuBlur.Enabled then
 			MenuBlur.Parent = Lighting
 			MenuBlur.Enabled = true
@@ -5258,6 +5571,9 @@ end
 
 Unload = function()
 	if State.Unloaded then return end
+	if GetSetting("ConfigManager", "AutoSave") and (State.ConfigDirty or State.LastSavedAt == 0) then
+		SaveConfig(true)
+	end
 	State.Unloaded = true
 
 	pcall(function() RunService:UnbindFromRenderStep("HunterDLS_Aim") end)
@@ -5332,7 +5648,7 @@ Track(UserInputService.InputBegan:Connect(function(input, gp)
 				local bsz = TextService:GetTextSize(bt, 9, Enum.Font.GothamMedium, Vector2.new(120, 18))
 				vis.BindBtn.Size = UDim2.fromOffset(math.clamp(math.ceil(bsz.X) + 16, 44, 76), 19)
 			end
-			ScheduleAutoSave()
+			ScheduleAutoSave(true)
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
 			State.ListeningBindFor = nil
 			local m = Modules[listenId]
@@ -5453,38 +5769,40 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	-- Smooth Menu Open/Close Slide + Damped Liquid Glass 3D Parallax
-	if WindowHolder.Visible then
-		local slideGoal = State.MenuOpen and 0 or 10
-		State.MenuSlideY = State.MenuSlideY + (slideGoal - State.MenuSlideY) * math.clamp((dt or 0.016) * 20, 0.14, 1)
-
-		if State.MenuOpen and Modules.Tilt3D.Enabled and Camera then
-			local vp = Camera.ViewportSize
-			local mPos = UserInputService:GetMouseLocation()
-			local nx = math.clamp((mPos.X / math.max(vp.X, 1) - 0.5) * 2, -1, 1)
-			local ny = math.clamp((mPos.Y / math.max(vp.Y, 1) - 0.5) * 2, -1, 1)
-			local depth = GetSetting("Tilt3D", "Depth") or 12
-			local targetX = nx * (depth * 0.45)
-			local targetY = ny * (depth * 0.32)
-			local damp = math.clamp((dt or 0.016) * 12, 0.08, 0.45)
-
-			State.TiltSmoothX = State.TiltSmoothX + (targetX - State.TiltSmoothX) * damp
-			State.TiltSmoothY = State.TiltSmoothY + (targetY - State.TiltSmoothY) * damp
-
-			local gx = math.clamp(State.TiltSmoothX / math.max(depth, 1), -1, 1)
-			local gy = math.clamp(State.TiltSmoothY / math.max(depth, 1), -1, 1)
-			MeshGradTop.Offset = Vector2.new(-gx * 0.18, -gy * 0.18)
-			MeshGradBottom.Offset = Vector2.new(gx * 0.18, gy * 0.18)
-		else
-			local zeroDamp = math.clamp((dt or 0.016) * 14, 0.10, 1)
-			State.TiltSmoothX = State.TiltSmoothX + (0 - State.TiltSmoothX) * zeroDamp
-			State.TiltSmoothY = State.TiltSmoothY + (0 - State.TiltSmoothY) * zeroDamp
-			MeshGradTop.Offset = Vector2.zero
-			MeshGradBottom.Offset = Vector2.zero
+	-- Deferred HUD viewport clamping once ScreenGui resolves size + live background config sync
+	if State.PendingHudPositions and ScreenGui and ScreenGui.AbsoluteSize.X >= 300 and ScreenGui.AbsoluteSize.Y >= 200 then
+		for k, rawPos in pairs(State.PendingHudPositions) do
+			local frame = HUDWidgets[k]
+			if frame then
+				frame.Position = ClampToViewport(frame, rawPos)
+			end
 		end
+		State.PendingHudPositions = nil
+	end
 
-		MainWindow.Position = UDim2.new(0.5, State.TiltSmoothX, 0.5, State.TiltSmoothY + State.MenuSlideY)
-		DepthBackLayer.Position = UDim2.new(0.5, State.TiltSmoothX * 0.78, 0.5, State.TiltSmoothY * 0.78 + State.MenuSlideY)
+	local syncClock = os.clock()
+	if (syncClock - State.LastSyncCheck) >= 2.5 then
+		State.LastSyncCheck = syncClock
+		if not State.IsLoadingConfig and GetSetting("ConfigManager", "AutoSave") then
+			if State.ConfigDirty then
+				SaveConfig(true)
+			elseif GetSetting("ConfigManager", "SharedSync") then
+				local bank = GetMemoryBank()
+				local raw = nil
+				if State.DiskWritable ~= false then
+					raw = TryReadDisk(CONFIG_FOLDER .. "/" .. CONFIG_SHARED_FILE) or TryReadDisk(CONFIG_SHARED_FILE)
+				end
+				if not raw and bank then raw = bank[CONFIG_SHARED_FILE] end
+				if not raw then raw = LocalPlayer:GetAttribute(CONFIG_SHARED_ATTR) end
+				local remoteCfg, cleanRaw = DecodeConfigPayload(raw)
+				if remoteCfg and cleanRaw ~= State.LastSyncedRaw and remoteCfg.SessionId ~= State.SessionId then
+					local fakeCurrent = { SavedAt = State.LastSavedAt or 0, WriteSeq = State.LastWriteSeq or 0 }
+					if IsNewerConfig(remoteCfg, fakeCurrent) then
+						ApplyConfigTable(remoteCfg, cleanRaw, true, true)
+					end
+				end
+			end
+		end
 	end
 
 	-- 3D Target Ring
@@ -5784,8 +6102,10 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	end
 end))
 
--- Auto-load saved config silently on startup, then initialize GUI
-LoadConfig(true)
+-- Auto-load saved/synced config silently on startup, and ensure initial config file is synced
+if not LoadConfig(true) and GetSetting("ConfigManager", "AutoSave") then
+	SaveConfig(true)
+end
 if Modules.MenuBlur.Enabled and State.MenuOpen then
 	MenuBlur.Enabled = true
 	MenuBlur.Size = GetSetting("MenuBlur", "BlurSize") or 18
