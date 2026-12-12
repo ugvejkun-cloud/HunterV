@@ -12,6 +12,10 @@ local TextService = game:GetService("TextService")
 local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+	task.wait()
+	LocalPlayer = Players.LocalPlayer
+end
 local Camera = Workspace.CurrentCamera
 
 -- ==========================================
@@ -170,8 +174,10 @@ local I18n = {
 		ConfigWrongOwner = "Config locked to another user",
 		ConfigResetAll = "All settings reset",
 		ConfigCopied = "Config copied to clipboard",
-		ConfigImported = "Config imported & synced",
-		ConfigImportErr = "Clipboard has no valid config",
+		ConfigCodeBoxReady = "Code placed in box — press Ctrl+C",
+		ConfigPastePrompt = "Paste code (Ctrl+V) in box and click again",
+		ConfigImported = "Config imported (@" .. LocalPlayer.Name .. ")",
+		ConfigImportErr = "Clipboard / box has no valid config",
 		ConfigClipUnsupported = "Clipboard API unavailable",
 		Radar = "RADAR",
 		Target = "Target",
@@ -207,8 +213,10 @@ local I18n = {
 		ConfigWrongOwner = "Конфиг привязан к другому нику",
 		ConfigResetAll = "Все настройки сброшены",
 		ConfigCopied = "Конфиг скопирован в буфер",
-		ConfigImported = "Конфиг импортирован и синхр.",
-		ConfigImportErr = "В буфере нет валидного конфига",
+		ConfigCodeBoxReady = "Код в поле выше — нажми Ctrl+C",
+		ConfigPastePrompt = "Вставь код (Ctrl+V) в поле и нажми снова",
+		ConfigImported = "Конфиг импортирован (@" .. LocalPlayer.Name .. ")",
+		ConfigImportErr = "Нет валидного кода конфига",
 		ConfigClipUnsupported = "Буфер обмена недоступен",
 		Radar = "РАДАР",
 		Target = "Цель",
@@ -1146,15 +1154,17 @@ RegisterModule({
 	Id = "ConfigManager",
 	Name = "Config",
 	Category = "Settings",
-	Desc = "Auto-save, multi-account sync & transfer (@" .. LocalPlayer.Name .. ").",
-	DescRu = "Автосохранение, синхронизация и перенос (@" .. LocalPlayer.Name .. ").",
+	Desc = "Per-nick auto-save, sync & clipboard transfer (@" .. LocalPlayer.Name .. ").",
+	DescRu = "Привязка к нику, автосохранение и перенос (@" .. LocalPlayer.Name .. ").",
 	Default = false,
 	HideToggle = true,
 	Settings = {
 		{ Key = "AutoSave", Label = "Auto-Save Changes", LabelRu = "Автосохранение", Type = "Toggle", Value = true },
-		{ Key = "SharedSync", Label = "Sync Across Accounts", LabelRu = "Общая синхронизация", Type = "Toggle", Value = true },
-		{ Key = "SaveNow", Label = "Save & Sync Now", LabelRu = "Сохранить и синхр.", Type = "Action", ActionId = "Save" },
-		{ Key = "LoadNow", Label = "Load / Sync Config", LabelRu = "Загрузить / синхр.", Type = "Action", ActionId = "Load" },
+		{ Key = "SharedSync", Label = "Sync Across Accounts", LabelRu = "Общая синхронизация", Type = "Toggle", Value = false },
+		{ Key = "NickLock", Label = "Lock Import To Nick", LabelRu = "Импорт только свой ник", Type = "Toggle", Value = false },
+		{ Key = "ConfigCode", Label = "Config Code", LabelRu = "Код конфига", Type = "TextBox", Value = "", Placeholder = "Paste code (Ctrl+V) here...", PlaceholderRu = "Вставь код (Ctrl+V) сюда...", SkipSave = true },
+		{ Key = "SaveNow", Label = "Save Config Now", LabelRu = "Сохранить конфиг", Type = "Action", ActionId = "Save" },
+		{ Key = "LoadNow", Label = "Load Config Now", LabelRu = "Загрузить конфиг", Type = "Action", ActionId = "Load" },
 		{ Key = "ExportClip", Label = "Copy Config Code", LabelRu = "Копировать конфиг", Type = "Action", ActionId = "Export" },
 		{ Key = "ImportClip", Label = "Paste Config Code", LabelRu = "Вставить конфиг", Type = "Action", ActionId = "Import" },
 		{ Key = "ResetAll", Label = "Reset Everything", LabelRu = "Сбросить всё до нуля", Type = "Action", ActionId = "ResetAll" },
@@ -1526,8 +1536,9 @@ local function DismissToast(entry)
 	end)
 end
 
-function UI.PushNotification(title, sub, active)
-	if State.Unloaded or not Modules.Notifications or not Modules.Notifications.Enabled then return end
+function UI.PushNotification(title, sub, active, forceShow)
+	if State.Unloaded then return end
+	if not forceShow and (not Modules.Notifications or not Modules.Notifications.Enabled) then return end
 	while #ActiveToasts >= 5 do
 		DismissToast(ActiveToasts[1])
 	end
@@ -2406,6 +2417,7 @@ function Cfg.WriteDiskFile(relName, payload)
 		return false
 	end
 	local tried = {}
+	local canUseFolder = false
 	if typeof(makefolder) == "function" then
 		local okF, isF = false, false
 		if typeof(isfolder) == "function" then
@@ -2419,9 +2431,15 @@ function Cfg.WriteDiskFile(relName, payload)
 				okF, isF = true, true
 			end
 		end
-		if okF and isF then
-			table.insert(tried, Cfg.Folder .. "/" .. relName)
-		end
+		canUseFolder = (okF and isF)
+	elseif typeof(isfolder) == "function" then
+		local okF, isF = pcall(isfolder, Cfg.Folder)
+		canUseFolder = (okF and isF)
+	else
+		canUseFolder = true
+	end
+	if canUseFolder then
+		table.insert(tried, Cfg.Folder .. "/" .. relName)
 	end
 	table.insert(tried, relName)
 
@@ -2430,7 +2448,7 @@ function Cfg.WriteDiskFile(relName, payload)
 		if okW then
 			if typeof(readfile) == "function" then
 				local okR, verify = pcall(readfile, path)
-				if okR and verify == payload then
+				if okR and type(verify) == "string" and #verify > 2 then
 					State.DiskWritable = true
 					return true
 				end
@@ -2448,7 +2466,7 @@ function Cfg.TryReadDisk(path)
 	if typeof(readfile) ~= "function" then return nil end
 	if typeof(isfile) == "function" then
 		local okE, exists = pcall(isfile, path)
-		if not okE or not exists then return nil end
+		if okE and not exists then return nil end
 	end
 	local okR, data = pcall(readfile, path)
 	if okR and type(data) == "string" and #data > 2 then
@@ -2460,12 +2478,23 @@ end
 function Cfg.DecodeConfigPayload(raw)
 	if type(raw) ~= "string" or #raw < 2 then return nil, nil end
 	local clean = raw:match("^%s*(.-)%s*$") or raw
-	if string.sub(clean, 1, #Cfg.ClipPrefix) == Cfg.ClipPrefix then
-		clean = string.sub(clean, #Cfg.ClipPrefix + 1)
+	local prefixPos = string.find(clean, Cfg.ClipPrefix, 1, true)
+	if prefixPos then
+		clean = string.sub(clean, prefixPos + #Cfg.ClipPrefix)
+		clean = clean:match("^%s*(.-)%s*$") or clean
 	end
 	local okDec, cfg = pcall(function()
 		return HttpService:JSONDecode(clean)
 	end)
+	if not okDec or type(cfg) ~= "table" then
+		local braceJson = clean:match("(%b{})")
+		if braceJson then
+			clean = braceJson
+			okDec, cfg = pcall(function()
+				return HttpService:JSONDecode(clean)
+			end)
+		end
+	end
 	if not okDec or type(cfg) ~= "table" then return nil, nil end
 	if type(cfg.Modules) ~= "table" and type(cfg.HUD) ~= "table" and cfg.Lang == nil then
 		return nil, nil
@@ -2474,10 +2503,16 @@ function Cfg.DecodeConfigPayload(raw)
 end
 
 function Cfg.IsPersonalOwnerMatch(cfg)
-	if type(cfg.OwnerUserId) == "number" and cfg.OwnerUserId ~= Cfg.UserId then
+	if type(cfg) ~= "table" then return false end
+	local hasUserId = (type(cfg.OwnerUserId) == "number" and cfg.OwnerUserId > 0)
+	local hasName = (type(cfg.OwnerName) == "string" and cfg.OwnerName ~= "")
+	if not hasUserId and not hasName then
 		return false
 	end
-	if type(cfg.OwnerName) == "string" and cfg.OwnerName ~= "" and string.lower(cfg.OwnerName) ~= string.lower(LocalPlayer.Name) then
+	if hasUserId and Cfg.UserId > 0 and cfg.OwnerUserId ~= Cfg.UserId then
+		return false
+	end
+	if hasName and string.lower(cfg.OwnerName) ~= string.lower(LocalPlayer.Name) then
 		return false
 	end
 	return true
@@ -2512,7 +2547,9 @@ function Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 		if not mod.IsAction then
 			local settingsMap = {}
 			for _, s in ipairs(mod.Settings) do
-				settingsMap[s.Key] = s.Value
+				if not s.SkipSave and s.Type ~= "Action" then
+					settingsMap[s.Key] = s.Value
+				end
 			end
 			modsData[mod.Id] = {
 				Enabled = mod.Enabled,
@@ -2577,10 +2614,10 @@ function Cfg.Save(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
 	State.ConfigDirty = false
 
 	if not silent then
-		if typeof(writefile) == "function" and not diskOk then
-			UI.PushNotification("Config", L().ConfigSavedMemory, false)
+		if not diskOk then
+			UI.PushNotification("Config", L().ConfigSavedMemory, false, true)
 		else
-			UI.PushNotification("Config", L().ConfigSaved, true)
+			UI.PushNotification("Config", L().ConfigSaved, true, true)
 		end
 	end
 	return true
@@ -2629,14 +2666,14 @@ function Cfg.PickBestCandidate(respectCurrentSharedSetting)
 		end
 	end
 
-	local sharedOffInPersonal = bestPersonal
+	local sharedInPersonal = bestPersonal
 		and bestPersonal.Cfg.Modules
 		and bestPersonal.Cfg.Modules.ConfigManager
 		and bestPersonal.Cfg.Modules.ConfigManager.Settings
-		and (bestPersonal.Cfg.Modules.ConfigManager.Settings.SharedSync == false)
-	local allowShared = not sharedOffInPersonal
-	if respectCurrentSharedSetting and GetSetting("ConfigManager", "SharedSync") == false then
-		allowShared = false
+		and bestPersonal.Cfg.Modules.ConfigManager.Settings.SharedSync
+	local allowShared = (GetSetting("ConfigManager", "SharedSync") == true)
+	if not respectCurrentSharedSetting and type(sharedInPersonal) == "boolean" then
+		allowShared = sharedInPersonal
 	end
 
 	local bestShared = nil
@@ -2674,7 +2711,7 @@ function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 	if State.Unloaded or type(cfg) ~= "table" then return false end
 	State.IsLoadingConfig = true
 
-	local okApply = pcall(function()
+	local okApply, applyErr = pcall(function()
 		if cfg.Lang == "RU" or cfg.Lang == "EN" then
 			State.Lang = cfg.Lang
 		elseif cfg.Modules and cfg.Modules.LayoutMode and cfg.Modules.LayoutMode.Settings then
@@ -2756,7 +2793,10 @@ function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 	end)
 
 	State.IsLoadingConfig = false
-	if not okApply then return false end
+	if not okApply then
+		warn("[HunterDLS Config] Apply error:", applyErr)
+		return false
+	end
 
 	for _, entry in pairs(UI.CardCache) do
 		for _, cb in ipairs(entry.SyncCallbacks) do cb() end
@@ -2784,7 +2824,7 @@ function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 	end
 
 	if not silent then
-		UI.PushNotification("Config", L().ConfigLoaded, true)
+		UI.PushNotification("Config", L().ConfigLoaded, true, true)
 	end
 	return true
 end
@@ -2793,52 +2833,121 @@ function Cfg.Load(silent, respectSharedFlag)
 	if State.Unloaded then return false end
 	local best, wasFromSharedOrLegacy = Cfg.PickBestCandidate(respectSharedFlag)
 	if not best then
-		if not silent then UI.PushNotification("Config", L().ConfigMissing, false) end
+		if not silent then UI.PushNotification("Config", L().ConfigMissing, false, true) end
 		return false
 	end
 	return Cfg.ApplyTable(best.Cfg, best.Raw, silent, wasFromSharedOrLegacy)
 end
 
-function Cfg.ExportClipboard()
-	local copyFn = (typeof(setclipboard) == "function" and setclipboard) or (typeof(toclipboard) == "function" and toclipboard)
-	if not copyFn then
-		UI.PushNotification("Config", L().ConfigClipUnsupported, false)
-		return false
+function Cfg.GetClipboardWriter()
+	if typeof(setclipboard) == "function" then return setclipboard end
+	if typeof(toclipboard) == "function" then return toclipboard end
+	if typeof(setrbxclipboard) == "function" then return setrbxclipboard end
+	if type(syn) == "table" and typeof(syn.write_clipboard) == "function" then return syn.write_clipboard end
+	if type(Clipboard) == "table" and typeof(Clipboard.set) == "function" then return Clipboard.set end
+	return nil
+end
+
+function Cfg.GetClipboardReader()
+	if typeof(getclipboard) == "function" then return getclipboard end
+	if typeof(readclipboard) == "function" then return readclipboard end
+	if typeof(get_clipboard) == "function" then return get_clipboard end
+	if typeof(getrbxclipboard) == "function" then return getrbxclipboard end
+	if type(syn) == "table" and typeof(syn.read_clipboard) == "function" then return syn.read_clipboard end
+	if type(Clipboard) == "table" and typeof(Clipboard.get) == "function" then return Clipboard.get end
+	return nil
+end
+
+function Cfg.GetCodeSetting()
+	local m = Modules.ConfigManager
+	if not m then return nil end
+	for _, s in ipairs(m.Settings) do
+		if s.Key == "ConfigCode" then return s end
 	end
+	return nil
+end
+
+function Cfg.SetCodeBoxText(text, selectAll)
+	local s = Cfg.GetCodeSetting()
+	if not s then return end
+	s.Value = text or ""
+	s._userEdited = false
+	if s._box and s._box.Parent then
+		s._settingProgrammatic = true
+		s._box.Text = s.Value
+		s._settingProgrammatic = false
+		if selectAll and #s.Value > 0 then
+			pcall(function()
+				s._box:CaptureFocus()
+				s._box.SelectionStart = 1
+				s._box.CursorPosition = #s.Value + 1
+			end)
+		end
+	end
+end
+
+function Cfg.ExportClipboard()
 	local ok, json = pcall(function()
 		return HttpService:JSONEncode(Cfg.SerializeConfig())
 	end)
 	if not ok or not json then return false end
-	local okCopy = pcall(copyFn, Cfg.ClipPrefix .. json)
+	local payload = Cfg.ClipPrefix .. json
+	local copyFn = Cfg.GetClipboardWriter()
+	local okCopy = copyFn and pcall(copyFn, payload) or false
+	Cfg.SetCodeBoxText(payload, not okCopy)
 	if okCopy then
-		UI.PushNotification("Config", L().ConfigCopied, true)
+		UI.PushNotification("Config", L().ConfigCopied, true, true)
 		return true
 	end
-	UI.PushNotification("Config", L().ConfigClipUnsupported, false)
-	return false
+	UI.PushNotification("Config", L().ConfigCodeBoxReady, true, true)
+	return true
 end
 
 function Cfg.ImportClipboard()
-	if typeof(getclipboard) ~= "function" then
-		UI.PushNotification("Config", L().ConfigClipUnsupported, false)
-		return false
+	local codeSetting = Cfg.GetCodeSetting()
+	local boxText = codeSetting and tostring(codeSetting.Value or "") or ""
+	local readFn = Cfg.GetClipboardReader()
+	local cfg, cleanRaw = nil, nil
+
+	if codeSetting and codeSetting._userEdited and #boxText > 2 then
+		cfg, cleanRaw = Cfg.DecodeConfigPayload(boxText)
 	end
-	local okRead, clipText = pcall(getclipboard)
-	if not okRead or type(clipText) ~= "string" then
-		UI.PushNotification("Config", L().ConfigImportErr, false)
-		return false
+
+	if not cfg and readFn then
+		local okRead, clipText = pcall(readFn)
+		if okRead and type(clipText) == "string" then
+			cfg, cleanRaw = Cfg.DecodeConfigPayload(clipText)
+		end
 	end
-	local cfg, cleanRaw = Cfg.DecodeConfigPayload(clipText)
+
+	if not cfg and #boxText > 2 then
+		cfg, cleanRaw = Cfg.DecodeConfigPayload(boxText)
+	end
+
 	if not cfg then
-		UI.PushNotification("Config", L().ConfigImportErr, false)
+		if not readFn and #boxText <= 2 then
+			if codeSetting and codeSetting._box and codeSetting._box.Parent then
+				pcall(function() codeSetting._box:CaptureFocus() end)
+			end
+			UI.PushNotification("Config", L().ConfigPastePrompt, false, true)
+		else
+			UI.PushNotification("Config", L().ConfigImportErr, false, true)
+		end
 		return false
 	end
+
+	if GetSetting("ConfigManager", "NickLock") and not Cfg.IsPersonalOwnerMatch(cfg) then
+		UI.PushNotification("Config", L().ConfigWrongOwner, false, true)
+		return false
+	end
+
 	if Cfg.ApplyTable(cfg, cleanRaw, true, false) then
+		if codeSetting then codeSetting._userEdited = false end
 		Cfg.Save(true)
-		UI.PushNotification("Config", L().ConfigImported, true)
+		UI.PushNotification("Config", L().ConfigImported, true, true)
 		return true
 	end
-	UI.PushNotification("Config", L().ConfigImportErr, false)
+	UI.PushNotification("Config", L().ConfigImportErr, false, true)
 	return false
 end
 
@@ -2847,6 +2956,7 @@ function Cfg.ResetAll()
 	for _, mod in ipairs(ModuleOrder) do
 		for _, s in ipairs(mod.Settings) do
 			s.Value = s.DefaultValue
+			s._userEdited = false
 		end
 		mod.Keybind = mod.DefaultKeybind
 		if not mod.IsAction and not mod.HideToggle then
@@ -2876,7 +2986,7 @@ function Cfg.ResetAll()
 	UI.ApplyTheme()
 	UI.RefreshArrayList()
 	Cfg.Save(true)
-	UI.PushNotification("Config", L().ConfigResetAll, true)
+	UI.PushNotification("Config", L().ConfigResetAll, true, true)
 end
 
 function Restore.Lighting()
@@ -3416,6 +3526,8 @@ function UI.BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syn
 				h += 30 + 8
 			elseif s.Type == "Toggle" then
 				h += 24 + 8
+			elseif s.Type == "TextBox" then
+				h += 30 + 8
 			elseif s.Type == "Action" then
 				h += 28 + 8
 			end
@@ -3779,6 +3891,61 @@ function UI.BuildInlineSettings(mod, bodyFrame, themeUpdaters, langUpdaters, syn
 				setting.Value = not setting.Value
 				SyncToggle()
 				UI.SyncRuntimeSetting(mod, setting)
+			end))
+
+		elseif setting.Type == "TextBox" then
+			local boxWrap = Instance.new("Frame")
+			boxWrap.LayoutOrder = idx
+			boxWrap.Size = UDim2.new(1, 0, 0, 30)
+			boxWrap.BackgroundColor3 = Glass.ControlBg
+			boxWrap.BackgroundTransparency = 0.08
+			boxWrap.ClipsDescendants = true
+			boxWrap.ZIndex = 14
+			boxWrap.Parent = bodyFrame
+			AddCorner(boxWrap, 8)
+
+			local boxSt = Instance.new("UIStroke")
+			boxSt.Thickness = 1
+			boxSt.Color = Glass.Border
+			boxSt.Transparency = 0.72
+			boxSt.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			boxSt.Parent = boxWrap
+
+			local tb = Instance.new("TextBox")
+			tb.Position = UDim2.fromOffset(10, 0)
+			tb.Size = UDim2.new(1, -20, 1, 0)
+			tb.BackgroundTransparency = 1
+			tb.ClearTextOnFocus = false
+			tb.Font = Enum.Font.Code
+			tb.TextSize = 10
+			tb.TextColor3 = Glass.TextPrimary
+			tb.PlaceholderColor3 = Glass.TextMuted
+			tb.TextXAlignment = Enum.TextXAlignment.Left
+			tb.Text = tostring(setting.Value or "")
+			tb.PlaceholderText = (State.Lang == "RU" and setting.PlaceholderRu) or setting.Placeholder or ""
+			tb.ZIndex = 15
+			tb.Parent = boxWrap
+			setting._box = tb
+
+			table.insert(langUpdaters, function()
+				tb.PlaceholderText = (State.Lang == "RU" and setting.PlaceholderRu) or setting.Placeholder or ""
+			end)
+			table.insert(syncCallbacks, function()
+				setting._settingProgrammatic = true
+				tb.Text = tostring(setting.Value or "")
+				setting._settingProgrammatic = false
+			end)
+
+			Track(tb.Focused:Connect(function()
+				Tween(boxSt, { Color = Theme().Bright, Transparency = 0.35 }, 0.12)
+			end))
+			Track(tb.FocusLost:Connect(function()
+				Tween(boxSt, { Color = Glass.Border, Transparency = 0.72 }, 0.12)
+			end))
+			Track(tb:GetPropertyChangedSignal("Text"):Connect(function()
+				if setting._settingProgrammatic then return end
+				setting.Value = tb.Text
+				setting._userEdited = true
 			end))
 
 		elseif setting.Type == "Action" then
