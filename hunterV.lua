@@ -62,6 +62,7 @@ Cfg.SharedFile = "HunterDLS_SharedSync.json"
 Cfg.LegacyFile = "HunterDLS_Config.json"
 Cfg.Attr = string.format("HunterDLS_SavedConfig_%d", Cfg.UserId)
 Cfg.SharedAttr = "HunterDLS_SharedSyncConfig"
+Cfg.CloudUrl = "https://hunterdls-cfg.ryyeeuruu.workers.dev"
 end
 
 local State = {
@@ -93,6 +94,7 @@ local State = {
 	LastWriteSeq = 0,
 	WriteSeq = 0,
 	LastSyncedRaw = nil,
+	LastCloudRaw = nil,
 	DiskWritable = nil,
 	LastSyncCheck = 0,
 	PendingHudPositions = nil,
@@ -169,6 +171,10 @@ local I18n = {
 		ReservedBind = "Reserved for Menu toggle",
 		ConfigSaved = "Config saved & synced (@" .. LocalPlayer.Name .. ")",
 		ConfigSavedMemory = "Saved in memory only (disk blocked)",
+		ConfigCloudSaved = "Saved to Cloudflare (@" .. LocalPlayer.Name .. ")",
+		ConfigCloudLoaded = "Loaded from Cloudflare (@" .. LocalPlayer.Name .. ")",
+		ConfigCloudMissing = "No cloud config for @" .. LocalPlayer.Name,
+		ConfigCloudErr = "Cloudflare sync error",
 		ConfigLoaded = "Config loaded & synced (@" .. LocalPlayer.Name .. ")",
 		ConfigMissing = "No config for @" .. LocalPlayer.Name,
 		ConfigWrongOwner = "Config locked to another user",
@@ -208,6 +214,10 @@ local I18n = {
 		ReservedBind = "Занято меню (RightShift)",
 		ConfigSaved = "Конфиг сохранён и синхр. (@" .. LocalPlayer.Name .. ")",
 		ConfigSavedMemory = "Сохранено в память (диск недоступен)",
+		ConfigCloudSaved = "Сохранено в Cloudflare (@" .. LocalPlayer.Name .. ")",
+		ConfigCloudLoaded = "Загружено из Cloudflare (@" .. LocalPlayer.Name .. ")",
+		ConfigCloudMissing = "Нет конфига в облаке (@" .. LocalPlayer.Name .. ")",
+		ConfigCloudErr = "Ошибка связи с Cloudflare",
 		ConfigLoaded = "Конфиг загружен (@" .. LocalPlayer.Name .. ")",
 		ConfigMissing = "Нет конфига для @" .. LocalPlayer.Name,
 		ConfigWrongOwner = "Конфиг привязан к другому нику",
@@ -1160,6 +1170,7 @@ RegisterModule({
 	HideToggle = true,
 	Settings = {
 		{ Key = "AutoSave", Label = "Auto-Save Changes", LabelRu = "Автосохранение", Type = "Toggle", Value = true },
+		{ Key = "CloudSync", Label = "Cloudflare Sync (@Nick)", LabelRu = "Облако Cloudflare (@Ник)", Type = "Toggle", Value = true },
 		{ Key = "SharedSync", Label = "Sync Across Accounts", LabelRu = "Общая синхронизация", Type = "Toggle", Value = false },
 		{ Key = "NickLock", Label = "Lock Import To Nick", LabelRu = "Импорт только свой ник", Type = "Toggle", Value = false },
 		{ Key = "ConfigCode", Label = "Config Code", LabelRu = "Код конфига", Type = "TextBox", Value = "", Placeholder = "Paste code (Ctrl+V) here...", PlaceholderRu = "Вставь код (Ctrl+V) сюда...", SkipSave = true },
@@ -2581,7 +2592,152 @@ function Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 	}
 end
 
-function Cfg.Save(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
+function Cfg.GetHttpRequester()
+	if typeof(request) == "function" then return request end
+	if typeof(http_request) == "function" then return http_request end
+	if type(http) == "table" and typeof(http.request) == "function" then return http.request end
+	if type(syn) == "table" and typeof(syn.request) == "function" then return syn.request end
+	if type(fluxus) == "table" and typeof(fluxus.request) == "function" then return fluxus.request end
+	return nil
+end
+
+function Cfg.HttpJson(method, path, bodyTable)
+	local url = Cfg.CloudUrl .. path
+	local reqFn = Cfg.GetHttpRequester()
+	local bodyStr = nil
+	if bodyTable ~= nil then
+		local okEnc, encoded = pcall(function()
+			return HttpService:JSONEncode(bodyTable)
+		end)
+		if not okEnc or not encoded then return false, 0, nil end
+		bodyStr = encoded
+	end
+
+	local statusCode, rawBody = 0, nil
+	if reqFn then
+		local okReq, res = pcall(reqFn, {
+			Url = url,
+			Method = method,
+			Headers = {
+				["Content-Type"] = "application/json",
+				["X-Hunter-Client"] = "HunterDLS-v1",
+			},
+			Body = bodyStr,
+		})
+		if okReq and type(res) == "table" then
+			statusCode = tonumber(res.StatusCode or res.status_code or res.Status) or 0
+			rawBody = res.Body or res.body
+		end
+	elseif method == "GET" then
+		local okGet, res = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if okGet and type(res) == "string" then
+			statusCode = 200
+			rawBody = res
+		end
+	else
+		return false, 0, nil
+	end
+
+	if type(rawBody) ~= "string" or #rawBody < 2 then
+		return false, statusCode, nil
+	end
+	local okDec, decoded = pcall(function()
+		return HttpService:JSONDecode(rawBody)
+	end)
+	if not okDec or type(decoded) ~= "table" then
+		return false, statusCode, nil
+	end
+	return (statusCode >= 200 and statusCode < 300 and decoded.ok == true), statusCode, decoded
+end
+
+function Cfg.SaveCloud(json, cfgObj, silent)
+	if State.Unloaded or type(json) ~= "string" then return false end
+	if json == State.LastCloudRaw then
+		if not silent then
+			UI.PushNotification("Cloud", L().ConfigCloudSaved, true, true)
+		end
+		return true
+	end
+	local ok, _, resp = Cfg.HttpJson("POST", "/config", {
+		ownerName = LocalPlayer.Name,
+		ownerUserId = Cfg.UserId,
+		savedAt = cfgObj and cfgObj.SavedAt or os.time(),
+		writeSeq = cfgObj and cfgObj.WriteSeq or (State.WriteSeq or 1),
+		payload = json,
+	})
+	if State.Unloaded then return false end
+	if ok and resp then
+		State.LastCloudRaw = json
+		if not silent then
+			UI.PushNotification("Cloud", L().ConfigCloudSaved, true, true)
+		end
+		return true
+	end
+	if not silent then
+		UI.PushNotification("Cloud", L().ConfigCloudErr, false, true)
+	end
+	return false
+end
+
+function Cfg.LoadCloud(silent, onlyIfNewer, uploadIfMissing)
+	if State.Unloaded then return false end
+	local qName = HttpService:UrlEncode(tostring(LocalPlayer.Name or ""))
+	local qUrl = string.format("/config?name=%s&uid=%d&t=%d", qName, Cfg.UserId, os.time())
+	local ok, statusCode, resp = Cfg.HttpJson("GET", qUrl, nil)
+	if State.Unloaded then return false end
+
+	if not ok or not resp or type(resp.payload) ~= "string" then
+		if statusCode == 404 then
+			if uploadIfMissing and GetSetting("ConfigManager", "AutoSave") then
+				Cfg.Save(true)
+			elseif not silent then
+				local best, wasFromSharedOrLegacy = Cfg.PickBestCandidate(true)
+				if best and Cfg.ApplyTable(best.Cfg, best.Raw, false, wasFromSharedOrLegacy) then
+					return true
+				end
+				UI.PushNotification("Cloud", L().ConfigCloudMissing, false, true)
+			end
+			return false
+		end
+		if not silent then
+			local best, wasFromSharedOrLegacy = Cfg.PickBestCandidate(true)
+			if best and Cfg.ApplyTable(best.Cfg, best.Raw, false, wasFromSharedOrLegacy) then
+				return true
+			end
+			UI.PushNotification("Cloud", L().ConfigCloudErr, false, true)
+		end
+		return false
+	end
+
+	local cfg, cleanRaw = Cfg.DecodeConfigPayload(resp.payload)
+	if not cfg then
+		if not silent then UI.PushNotification("Cloud", L().ConfigImportErr, false, true) end
+		return false
+	end
+
+	if onlyIfNewer then
+		local curMeta = { SavedAt = State.LastSavedAt or 0, WriteSeq = State.LastWriteSeq or 0 }
+		if not Cfg.IsNewerConfig(cfg, curMeta) then
+			State.LastCloudRaw = cleanRaw
+			return true
+		end
+	end
+
+	State.LastCloudRaw = cleanRaw
+	local applied = Cfg.ApplyTable(cfg, cleanRaw, true, false)
+	if applied then
+		Cfg.Save(true, true, cfg.SavedAt, cfg.WriteSeq, true)
+		if not silent then
+			UI.PushNotification("Cloud", L().ConfigCloudLoaded, true, true)
+		end
+		return true
+	end
+	return false
+end
+
+function Cfg.Save(silent, skipSharedWrite, overrideSavedAt, overrideSeq, skipCloud)
 	if State.Unloaded then return false end
 	local cfgObj = Cfg.SerializeConfig(overrideSavedAt, overrideSeq)
 	local ok, json = pcall(function()
@@ -2613,8 +2769,19 @@ function Cfg.Save(silent, skipSharedWrite, overrideSavedAt, overrideSeq)
 	State.LastSyncedRaw = json
 	State.ConfigDirty = false
 
+	local useCloud = (not skipCloud) and GetSetting("ConfigManager", "CloudSync")
+	if useCloud then
+		task.spawn(function()
+			Cfg.SaveCloud(json, cfgObj, silent)
+		end)
+	end
+
 	if not silent then
-		if not diskOk then
+		if useCloud then
+			if diskOk then
+				UI.PushNotification("Config", L().ConfigSaved, true, true)
+			end
+		elseif not diskOk then
 			UI.PushNotification("Config", L().ConfigSavedMemory, false, true)
 		else
 			UI.PushNotification("Config", L().ConfigSaved, true, true)
@@ -2820,7 +2987,7 @@ function Cfg.ApplyTable(cfg, raw, silent, fromLiveSync)
 	State.ConfigDirty = false
 
 	if fromLiveSync then
-		Cfg.Save(true, true, cfg.SavedAt, cfg.WriteSeq)
+		Cfg.Save(true, true, cfg.SavedAt, cfg.WriteSeq, true)
 	end
 
 	if not silent then
@@ -2831,6 +2998,12 @@ end
 
 function Cfg.Load(silent, respectSharedFlag)
 	if State.Unloaded then return false end
+	if not silent and GetSetting("ConfigManager", "CloudSync") then
+		task.spawn(function()
+			Cfg.LoadCloud(false, false, false)
+		end)
+		return true
+	end
 	local best, wasFromSharedOrLegacy = Cfg.PickBestCandidate(respectSharedFlag)
 	if not best then
 		if not silent then UI.PushNotification("Config", L().ConfigMissing, false, true) end
@@ -6778,8 +6951,13 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	Esp.UpdateBotsESP(myRootPos, th)
 end))
 
--- Auto-load saved/synced config silently on startup, and ensure initial config file is synced
-if not Cfg.Load(true) and GetSetting("ConfigManager", "AutoSave") then
+-- Auto-load saved/synced config silently on startup, then sync with Cloudflare per @Nick
+local loadedLocalOnStart = Cfg.Load(true)
+if GetSetting("ConfigManager", "CloudSync") then
+	task.spawn(function()
+		Cfg.LoadCloud(true, loadedLocalOnStart, true)
+	end)
+elseif not loadedLocalOnStart and GetSetting("ConfigManager", "AutoSave") then
 	Cfg.Save(true)
 end
 UI.RefreshFOVCircle()
