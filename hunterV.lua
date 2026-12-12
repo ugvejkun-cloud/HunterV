@@ -1937,8 +1937,8 @@ UI.HUDWidgets = {
 	KeyStrokes = UI.KeyStrokesHUD,
 	Radar = UI.RadarHUD,
 	ArrayList = UI.ArrayListFrame,
-end
 }
+end
 
 -- ==========================================
 -- 6. PREMIUM FROSTED LIQUID GLASS CLICK GUI
