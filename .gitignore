@@ -1,0 +1,7 @@
+# Local per-user HunterDLS configs & secrets
+HunterDLS_Config*.json
+*.env
+.env*
+*.key
+*.pem
+*.log
