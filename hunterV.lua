@@ -68,6 +68,10 @@ local State = {
 	LockedTarget = nil,
 	LockedAimPos = nil,
 	LockedTargetPart = nil,
+	LockedBot = nil,
+	BotCache = {},
+	BotHuntAngle = 0,
+	BotKillMoving = false,
 	TargetVelCache = {},
 	AimSmoothedLook = nil,
 	AimLastTarget = nil,
@@ -134,6 +138,7 @@ local I18n = {
 	EN = {
 		Categories = {
 			Combat = "Combat",
+			Bot = "Bot",
 			Visuals = "Visuals",
 			HUD = "HUD",
 			Building = "Building",
@@ -170,6 +175,7 @@ local I18n = {
 	RU = {
 		Categories = {
 			Combat = "Бой",
+			Bot = "Боты",
 			Visuals = "Визуал",
 			HUD = "Интерфейс",
 			Building = "Стройка",
@@ -473,6 +479,11 @@ local function CreateVectorIcon(parent, catName, zIndex)
 	if catName == "Combat" then
 		mkPart(UDim2.fromOffset(1, 1), UDim2.fromOffset(12, 12), 99, true)
 		mkPart(UDim2.fromOffset(5, 5), UDim2.fromOffset(4, 4), 99, false)
+	elseif catName == "Bot" then
+		mkPart(UDim2.fromOffset(6, 0), UDim2.fromOffset(2, 3), 99, false)
+		mkPart(UDim2.fromOffset(1, 3), UDim2.fromOffset(12, 10), 3, true)
+		mkPart(UDim2.fromOffset(4, 6), UDim2.fromOffset(2, 3), 99, false)
+		mkPart(UDim2.fromOffset(8, 6), UDim2.fromOffset(2, 3), 99, false)
 	elseif catName == "Visuals" then
 		mkPart(UDim2.fromOffset(0, 3), UDim2.fromOffset(14, 8), 99, true)
 		mkPart(UDim2.fromOffset(5, 5), UDim2.fromOffset(4, 4), 99, false)
@@ -689,15 +700,77 @@ RegisterModule({
 	Id = "SpinBot",
 	Name = "SpinBot",
 	Category = "Combat",
-	Desc = "Spins very fast for other players while keeping your view normal.",
-	DescRu = "Быстрое вращение для других игроков с нормальным видом у себя.",
+	Desc = "Spins rapidly for other players while keeping your camera & controls normal.",
+	DescRu = "Быстрое вращение для других игроков с нормальной камерой у себя.",
 	Default = false,
 	Settings = {
 		{ Key = "Mode", Label = "Spin Pattern", LabelRu = "Режим", Type = "Selector", Options = { "Spin", "Jitter", "Random" }, Value = "Spin" },
 		{ Key = "Speed", Label = "Spin Speed", LabelRu = "Скорость (°/с)", Type = "Slider", Min = 180, Max = 3600, Value = 1800, Dec = 0, Suf = " °/s" },
-		{ Key = "HideLocal", Label = "Hide Local Spin", LabelRu = "Скрыть у себя", Type = "Toggle", Value = true },
+		{ Key = "HideLocal", Label = "Hide Local Spin", LabelRu = "Скрыть у себя", Type = "Toggle", Value = false },
 		{ Key = "PauseOnFire", Label = "Pause On Attack", LabelRu = "Пауза при атаке", Type = "Toggle", Value = true },
 		{ Key = "YawOffset", Label = "Base Yaw Offset", LabelRu = "Смещение угла", Type = "Slider", Min = -180, Max = 180, Value = 0, Dec = 0, Suf = "°" },
+	},
+})
+
+-- BOT
+RegisterModule({
+	Id = "BotESP",
+	Name = "BotESP",
+	Category = "Bot",
+	Desc = "Boxes, chams, skeleton, health bars & tracers for NPC bots.",
+	DescRu = "ESP, боксы, чамсы, шкала HP и трейсеры для ботов.",
+	Default = false,
+	Settings = {
+		{ Key = "BoxStyle", Label = "Box Style", LabelRu = "Стиль бокса", Type = "Selector", Options = { "Corner", "Full2D", "Box3D", "Off" }, Value = "Corner" },
+		{ Key = "ColorMode", Label = "Color Mode", LabelRu = "Режим цвета", Type = "Selector", Options = { "Violet", "Theme", "Health" }, Value = "Violet" },
+		{ Key = "BoxFill", Label = "Glass Box Fill", LabelRu = "Заливка бокса", Type = "Toggle", Value = true },
+		{ Key = "Chams", Label = "Glass Chams", LabelRu = "Чамсы (Highlight)", Type = "Toggle", Value = true },
+		{ Key = "HealthBar", Label = "Health Bar", LabelRu = "Шкала HP", Type = "Toggle", Value = true },
+		{ Key = "Skeleton", Label = "Skeleton", LabelRu = "Скелет", Type = "Toggle", Value = false },
+		{ Key = "InfoTag", Label = "Name & HP Tag", LabelRu = "Имя и HP", Type = "Toggle", Value = true },
+		{ Key = "Tracers", Label = "Draw Tracers", LabelRu = "Трейсеры", Type = "Toggle", Value = false },
+		{ Key = "IgnoreAlly", Label = "Ignore Ally Folder", LabelRu = "Игнор союзников", Type = "Toggle", Value = true },
+		{ Key = "MaxDist", Label = "Max Distance", LabelRu = "Макс. дистанция", Type = "Slider", Min = 50, Max = 2000, Value = 1000, Dec = 0, Suf = " m" },
+	},
+})
+
+RegisterModule({
+	Id = "BotAim",
+	Name = "BotAim",
+	Category = "Bot",
+	Desc = "Smooth head lock specifically for NPC bots inside FOV.",
+	DescRu = "Плавная наводка в голову ботов в радиусе FOV.",
+	Default = false,
+	Settings = {
+		{ Key = "TargetPart", Label = "Target Bone", LabelRu = "Часть тела", Type = "Selector", Options = { "Head", "UpperTorso", "Nearest" }, Value = "Head" },
+		{ Key = "Trigger", Label = "Activation", LabelRu = "Активация", Type = "Selector", Options = { "Always", "HoldRMB", "HoldLMB" }, Value = "Always" },
+		{ Key = "FOV", Label = "FOV Radius", LabelRu = "Радиус FOV", Type = "Slider", Min = 30, Max = 600, Value = 240, Dec = 0, Suf = " px" },
+		{ Key = "Smoothness", Label = "Smoothness", LabelRu = "Плавность", Type = "Slider", Min = 1, Max = 15, Value = 2, Dec = 0, Suf = "" },
+		{ Key = "Prediction", Label = "Prediction", LabelRu = "Упреждение", Type = "Slider", Min = 0, Max = 0.25, Value = 0.04, Dec = 2, Suf = " s" },
+		{ Key = "MaxDist", Label = "Max Distance", LabelRu = "Макс. дистанция", Type = "Slider", Min = 50, Max = 1500, Value = 600, Dec = 0, Suf = " m" },
+		{ Key = "ShowFOV", Label = "Draw FOV Ring", LabelRu = "Круг FOV", Type = "Toggle", Value = true },
+		{ Key = "WallCheck", Label = "Visibility Check", LabelRu = "Проверка стен", Type = "Toggle", Value = false },
+		{ Key = "IgnoreAlly", Label = "Ignore Ally Folder", LabelRu = "Игнор союзников", Type = "Toggle", Value = true },
+		{ Key = "AutoFire", Label = "Auto Shoot Bot", LabelRu = "Авто-выстрел", Type = "Toggle", Value = false },
+	},
+})
+
+RegisterModule({
+	Id = "BotKill",
+	Name = "BotKill",
+	Category = "Bot",
+	Desc = "Auto-hunts, targets & eliminates nearest living NPC bots.",
+	DescRu = "Авто-килка: ищет ботов, наводится в голову и убивает.",
+	Default = false,
+	Settings = {
+		{ Key = "MoveMode", Label = "Hunt Mode", LabelRu = "Режим охоты", Type = "Selector", Options = { "MoveTo", "Orbit", "AimOnly", "BehindStep" }, Value = "MoveTo" },
+		{ Key = "TargetPart", Label = "Target Bone", LabelRu = "Часть тела", Type = "Selector", Options = { "Head", "UpperTorso" }, Value = "Head" },
+		{ Key = "MaxRange", Label = "Search Range", LabelRu = "Дальность поиска", Type = "Slider", Min = 30, Max = 1500, Value = 500, Dec = 0, Suf = " m" },
+		{ Key = "StopDist", Label = "Combat Dist", LabelRu = "Дистанция боя", Type = "Slider", Min = 4, Max = 120, Value = 18, Dec = 0, Suf = " st" },
+		{ Key = "Smoothness", Label = "Aim Smooth", LabelRu = "Плавность аима", Type = "Slider", Min = 1, Max = 12, Value = 1, Dec = 0, Suf = "" },
+		{ Key = "FireDelay", Label = "Attack Delay", LabelRu = "Задержка атаки", Type = "Slider", Min = 0.03, Max = 0.50, Value = 0.08, Dec = 2, Suf = " s" },
+		{ Key = "WallCheck", Label = "Visibility Check", LabelRu = "Проверка стен", Type = "Toggle", Value = false },
+		{ Key = "IgnoreAlly", Label = "Ignore Ally Folder", LabelRu = "Игнор союзников", Type = "Toggle", Value = true },
 	},
 })
 
@@ -3073,6 +3146,15 @@ ApplyLanguage = function()
 	RenderCards()
 end
 
+local function RefreshFOVCircle()
+	local showPlayerFov = Modules.AimAssist and Modules.AimAssist.Enabled and GetSetting("AimAssist", "ShowFOV")
+	local showBotFov = Modules.BotAim and Modules.BotAim.Enabled and GetSetting("BotAim", "ShowFOV")
+	FOVCircle.Visible = (showPlayerFov or showBotFov) and true or false
+	local rad = showPlayerFov and (GetSetting("AimAssist", "FOV") or 180) or (GetSetting("BotAim", "FOV") or 240)
+	FOVCircle.Size = UDim2.fromOffset(rad * 2, rad * 2)
+	FOVCircle.BackgroundTransparency = (showPlayerFov and GetSetting("AimAssist", "FOVFill")) and 0.90 or 1
+end
+
 ToggleModule = function(modId, forceState, silent)
 	if State.Unloaded then return end
 	local mod = Modules[modId]
@@ -3103,7 +3185,20 @@ ToggleModule = function(modId, forceState, silent)
 		State.LockedTargetPart = nil
 		State.AimSmoothedLook = nil
 		State.AimLastTarget = nil
-		FOVCircle.Visible = mod.Enabled and GetSetting("AimAssist", "ShowFOV")
+		RefreshFOVCircle()
+	elseif modId == "BotAim" then
+		State.LockedBot = nil
+		State.AimSmoothedLook = nil
+		State.AimLastTarget = nil
+		RefreshFOVCircle()
+	elseif modId == "BotKill" and not mod.Enabled then
+		State.LockedBot = nil
+		if State.BotKillMoving and State.LocalHum and State.LocalHum.Parent and State.LocalRoot then
+			pcall(function() State.LocalHum:MoveTo(State.LocalRoot.Position) end)
+		end
+		State.BotKillMoving = false
+		State.AimSmoothedLook = nil
+		State.AimLastTarget = nil
 	elseif modId == "Target3DRing" and not mod.Enabled then
 		Set3DRingVisible(false)
 	elseif modId == "ChinaHat" and not mod.Enabled then
@@ -3254,12 +3349,8 @@ ToggleModule = function(modId, forceState, silent)
 end
 
 SyncRuntimeSetting = function(mod, setting, skipSave, skipRender)
-	if mod.Id == "AimAssist" then
-		FOVCircle.Visible = Modules.AimAssist.Enabled and GetSetting("AimAssist", "ShowFOV")
-		FOVCircle.BackgroundTransparency = GetSetting("AimAssist", "FOVFill") and 0.90 or 1
-		if setting.Key == "FOV" then
-			FOVCircle.Size = UDim2.fromOffset(setting.Value * 2, setting.Value * 2)
-		end
+	if mod.Id == "AimAssist" or mod.Id == "BotAim" then
+		RefreshFOVCircle()
 	elseif mod.Id == "CameraFOV" and Modules.CameraFOV.Enabled and Camera then
 		Camera.FieldOfView = setting.Value
 	elseif mod.Id == "WorldAmbience" then
@@ -4107,7 +4198,7 @@ RenderCards = function()
 	end
 end
 
-local Categories = { "Combat", "Visuals", "HUD", "Building", "Movement", "Misc", "Settings" }
+local Categories = { "Combat", "Bot", "Visuals", "HUD", "Building", "Movement", "Misc", "Settings" }
 
 local function SelectCategory(catName, instant)
 	if State.Unloaded then return end
@@ -4268,8 +4359,79 @@ local function IsCharacterAlive(player, char)
 	return true
 end
 
-local function CleanupESP(player)
-	local d = State.ESPObjects[player]
+local function IsAllyBot(model)
+	local p = model.Parent
+	while p and p ~= Workspace do
+		local ln = string.lower(p.Name)
+		if ln == "ally" or ln == "friendly" or ln == "team" or ln == "teammates" then
+			return true
+		end
+		if ln == "enemy" or ln == "enemies" then
+			return false
+		end
+		p = p.Parent
+	end
+	return false
+end
+
+local function IsModelPotentialBot(model)
+	if not model or not model:IsA("Model") then return false end
+	if model == State.LocalChar then return false end
+	if model:IsDescendantOf(BuildFolder) or model:IsDescendantOf(World3DFolder) then return false end
+	if Camera and model:IsDescendantOf(Camera) then return false end
+	if Players:GetPlayerFromCharacter(model) then return false end
+	local lName = string.lower(model.Name)
+	if string.find(lName, "viewmodel", 1, true) or string.find(lName, "firstperson", 1, true) then
+		return false
+	end
+	if model:GetAttribute("_entity") == "HumanoidEntity" then return true end
+	if model:FindFirstChildOfClass("Humanoid") then return true end
+	return false
+end
+
+local function GetBotInfo(model, ignoreAlly)
+	if not model or not model.Parent or not model:IsDescendantOf(Workspace) then return nil end
+	if model == State.LocalChar or Players:GetPlayerFromCharacter(model) then return nil end
+	if Camera and model:IsDescendantOf(Camera) then return nil end
+	if ignoreAlly and IsAllyBot(model) then return nil end
+	if model:FindFirstChildOfClass("ForceField") then return nil end
+	if model:GetAttribute("Dead") or model:GetAttribute("IsDead") or model:GetAttribute("Ghost") then return nil end
+	if model:GetAttribute("Alive") == false then return nil end
+
+	local isEntityAttr = (model:GetAttribute("_entity") == "HumanoidEntity")
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if not isEntityAttr and not hum then return nil end
+
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	if not root or not root:IsA("BasePart") then return nil end
+	local head = model:FindFirstChild("Head") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or root
+	if not head or not head:IsA("BasePart") then return nil end
+
+	local torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+	if head ~= root and head.Transparency >= 0.95 and (not torso or not torso:IsA("BasePart") or torso.Transparency >= 0.95) then
+		return nil
+	end
+
+	local hp, maxHp = 100, 100
+	if hum then
+		if hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then return nil end
+		hp = hum.Health
+		maxHp = math.max(hum.MaxHealth, 1)
+	else
+		local attrHp = model:GetAttribute("Health") or model:GetAttribute("HP") or model:GetAttribute("health")
+		local attrMax = model:GetAttribute("MaxHealth") or model:GetAttribute("MaxHP") or model:GetAttribute("maxHealth")
+		if type(attrHp) == "number" then
+			if attrHp <= 0 then return nil end
+			hp = attrHp
+			maxHp = (type(attrMax) == "number" and attrMax > 0) and attrMax or math.max(attrHp, 100)
+		end
+	end
+
+	return root, head, hum, hp, maxHp
+end
+
+local function CleanupESP(entityKey)
+	local d = State.ESPObjects[entityKey]
 	if d then
 		if d.Highlight then d.Highlight:Destroy() end
 		if d.Tracer then d.Tracer:Destroy() end
@@ -4280,9 +4442,37 @@ local function CleanupESP(player)
 		if d.Joints then for _, dot in ipairs(d.Joints) do dot:Destroy() end end
 		if d.BoxEdges then for _, edge in ipairs(d.BoxEdges) do edge:Destroy() end end
 		if d.Corners then for _, seg in ipairs(d.Corners) do seg:Destroy() end end
-		State.ESPObjects[player] = nil
+		State.ESPObjects[entityKey] = nil
 	end
 end
+
+local function RegisterPotentialBot(desc)
+	if State.Unloaded or not desc then return end
+	if desc:IsA("Model") then
+		if IsModelPotentialBot(desc) or (desc.Parent and (desc.Parent.Name == "HighlightHolder" or desc.Parent.Name == "Entities")) then
+			State.BotCache[desc] = true
+		end
+	elseif (desc:IsA("Humanoid") or desc.Name == "HumanoidRootPart") and desc.Parent and desc.Parent:IsA("Model") then
+		if IsModelPotentialBot(desc.Parent) then
+			State.BotCache[desc.Parent] = true
+		end
+	end
+end
+
+for _, desc in ipairs(Workspace:GetDescendants()) do
+	if desc:IsA("Model") and IsModelPotentialBot(desc) then
+		State.BotCache[desc] = true
+	end
+end
+Track(Workspace.DescendantAdded:Connect(RegisterPotentialBot))
+Track(Workspace.DescendantRemoving:Connect(function(desc)
+	if State.BotCache[desc] then
+		State.BotCache[desc] = nil
+		State.TargetVelCache[desc] = nil
+		if State.LockedBot == desc then State.LockedBot = nil end
+		CleanupESP(desc)
+	end
+end))
 
 local function CleanupRadar(player)
 	local b = State.RadarBlips[player]
@@ -4478,8 +4668,8 @@ local clickTPRaycastParams = RaycastParams.new()
 clickTPRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
 local clickTPExclude = { nil, World3DFolder }
 
-local function HasLineOfSight(part, char)
-	if not GetSetting("AimAssist", "WallCheck") then return true end
+local function HasLineOfSight(part, char, requireWallCheck)
+	if not requireWallCheck then return true end
 	if not Camera then return false end
 	local origin = Camera.CFrame.Position
 	table.clear(losIgnoreList)
@@ -4491,6 +4681,10 @@ local function HasLineOfSight(part, char)
 		local hit = Workspace:Raycast(origin, part.Position - origin, losRaycastParams)
 		if not hit then return true end
 		if hit.Instance:IsDescendantOf(char) then return true end
+		local hitModel = hit.Instance:FindFirstAncestorOfClass("Model")
+		if hitModel and (hitModel:GetAttribute("_entity") == "HumanoidEntity" or hitModel:FindFirstChildOfClass("Humanoid")) and (hit.Position - part.Position).Magnitude <= 4.5 then
+			return true
+		end
 		if not hit.Instance.CanCollide or hit.Instance.Transparency >= 0.8 then
 			table.insert(losIgnoreList, hit.Instance)
 		else
@@ -4550,8 +4744,7 @@ local function GetAimOrigin2D(vp)
 	return UserInputService:GetMouseLocation()
 end
 
-local function IsAimTriggered()
-	local trig = GetSetting("AimAssist", "Trigger") or "Always"
+local function IsTriggerActive(trig)
 	if trig == "HoldRMB" then
 		return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 	elseif trig == "HoldLMB" then
@@ -4560,10 +4753,10 @@ local function IsAimTriggered()
 	return true
 end
 
-local function ResolveTargetPart(char, center2D)
-	local boneMode = GetSetting("AimAssist", "TargetPart") or "Head"
+local function ResolveTargetPart(char, center2D, boneMode)
+	boneMode = boneMode or GetSetting("AimAssist", "TargetPart") or "Head"
 	local head = char:FindFirstChild("Head")
-	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
+	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
 
 	if boneMode == "UpperTorso" then
 		return torso or head
@@ -4577,9 +4770,9 @@ local function ResolveTargetPart(char, center2D)
 		elseif onT and st.Z > 0 then
 			return torso
 		end
-		return head
+		return head or torso
 	end
-	return head
+	return head or torso
 end
 
 local function UpdateTargetMotion(player, char, aimPart, now)
@@ -4649,16 +4842,8 @@ local function UpdateTargetMotion(player, char, aimPart, now)
 	return rec.Velocity, rec.SnapshotTime, rawVel
 end
 
-local function EvaluateTarget(player, center2D, maxFov, now)
-	if GetSetting("AimAssist", "TeamCheck") and IsTeammate(player) then return nil end
-	local char = player.Character
-	if not IsCharacterAlive(player, char) then return nil end
-	local aimPart = ResolveTargetPart(char, center2D)
-	if not aimPart or not aimPart:IsA("BasePart") then return nil end
-
-	local synVel, snapTime, rawVel = UpdateTargetMotion(player, char, aimPart, now)
-	local pred = GetSetting("AimAssist", "Prediction") or 0
-	local pingSync = GetSetting("AimAssist", "PingSync")
+local function ComputePredictedAimPos(entityKey, char, aimPart, pred, pingSync, now)
+	local synVel, snapTime, rawVel = UpdateTargetMotion(entityKey, char, aimPart, now)
 	local pingLead = pingSync and math.clamp((State.PingSec or 0) * 0.5, 0, 0.22) or 0
 	local snapLead = 0
 	if pingSync and snapTime then
@@ -4667,8 +4852,17 @@ local function EvaluateTarget(player, center2D, maxFov, now)
 			snapLead = gap
 		end
 	end
+	return aimPart.Position + synVel * ((pred or 0) + pingLead + snapLead)
+end
 
-	local aimPos = aimPart.Position + synVel * (pred + pingLead + snapLead)
+local function EvaluateTarget(player, center2D, maxFov, now)
+	if GetSetting("AimAssist", "TeamCheck") and IsTeammate(player) then return nil end
+	local char = player.Character
+	if not IsCharacterAlive(player, char) then return nil end
+	local aimPart = ResolveTargetPart(char, center2D, GetSetting("AimAssist", "TargetPart") or "Head")
+	if not aimPart or not aimPart:IsA("BasePart") then return nil end
+
+	local aimPos = ComputePredictedAimPos(player, char, aimPart, GetSetting("AimAssist", "Prediction"), GetSetting("AimAssist", "PingSync"), now)
 	if (aimPos - Camera.CFrame.Position).Magnitude > (GetSetting("AimAssist", "MaxDist") or 500) then return nil end
 
 	local sp, onScreen = Camera:WorldToViewportPoint(aimPos)
@@ -4677,7 +4871,7 @@ local function EvaluateTarget(player, center2D, maxFov, now)
 	local screenPt = Vector2.new(sp.X, sp.Y)
 	local d2D = (screenPt - center2D).Magnitude
 	if d2D > maxFov then return nil end
-	if not HasLineOfSight(aimPart, char) then return nil end
+	if not HasLineOfSight(aimPart, char, GetSetting("AimAssist", "WallCheck")) then return nil end
 	return aimPos, d2D, screenPt, aimPart
 end
 
@@ -4703,6 +4897,80 @@ local function AcquireTarget(center2D, now)
 	return bestPos, bestPlr, bestScreen, bestPart
 end
 
+local function EvaluateBotFOV(model, center2D, maxFov, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
+	local bRoot = GetBotInfo(model, ignoreAlly)
+	if not bRoot then return nil end
+	local aimPart = ResolveTargetPart(model, center2D, boneMode)
+	if not aimPart or not aimPart:IsA("BasePart") then return nil end
+
+	local aimPos = ComputePredictedAimPos(model, model, aimPart, pred, true, now)
+	if (aimPos - Camera.CFrame.Position).Magnitude > maxDist then return nil end
+
+	local sp, onScreen = Camera:WorldToViewportPoint(aimPos)
+	if not onScreen or sp.Z <= 0 then return nil end
+
+	local screenPt = Vector2.new(sp.X, sp.Y)
+	local d2D = (screenPt - center2D).Magnitude
+	if d2D > maxFov then return nil end
+	if not HasLineOfSight(aimPart, model, wallCheck) then return nil end
+	return aimPos, d2D, screenPt, aimPart
+end
+
+local function AcquireBotFOVTarget(center2D, now)
+	local fov = GetSetting("BotAim", "FOV") or 240
+	local maxDist = GetSetting("BotAim", "MaxDist") or 600
+	local pred = GetSetting("BotAim", "Prediction") or 0
+	local wallCheck = GetSetting("BotAim", "WallCheck")
+	local ignoreAlly = GetSetting("BotAim", "IgnoreAlly")
+	local boneMode = GetSetting("BotAim", "TargetPart") or "Head"
+
+	local prevLocked = State.LockedBot
+	if prevLocked and State.BotCache[prevLocked] then
+		local pos, _, sp, part = EvaluateBotFOV(prevLocked, center2D, fov * 1.4, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
+		if pos then return pos, prevLocked, sp, part end
+	end
+
+	local bestPos, bestBot, bestScreen, bestPart, shortest = nil, nil, nil, nil, fov
+	for model in pairs(State.BotCache) do
+		local pos, d2D, sp, part = EvaluateBotFOV(model, center2D, shortest, maxDist, pred, wallCheck, ignoreAlly, boneMode, now)
+		if pos and d2D < shortest then
+			shortest, bestPos, bestBot, bestScreen, bestPart = d2D, pos, model, sp, part
+		end
+	end
+	State.LockedBot = bestBot
+	return bestPos, bestBot, bestScreen, bestPart
+end
+
+local function AcquireBotKillTarget(center2D, now)
+	local maxRange = GetSetting("BotKill", "MaxRange") or 500
+	local wallCheck = GetSetting("BotKill", "WallCheck")
+	local ignoreAlly = GetSetting("BotKill", "IgnoreAlly")
+	local boneMode = GetSetting("BotKill", "TargetPart") or "Head"
+	local refPos = (State.LocalRoot and State.LocalRoot.Position) or Camera.CFrame.Position
+
+	local bestPos, bestBot, bestScreen, bestPart, shortest = nil, nil, nil, nil, maxRange
+	for model in pairs(State.BotCache) do
+		local bRoot = GetBotInfo(model, ignoreAlly)
+		if bRoot then
+			local aimPart = ResolveTargetPart(model, center2D, boneMode)
+			if aimPart and aimPart:IsA("BasePart") then
+				local dist3D = (aimPart.Position - refPos).Magnitude
+				if dist3D <= shortest and HasLineOfSight(aimPart, model, wallCheck) then
+					local aimPos = ComputePredictedAimPos(model, model, aimPart, 0.03, true, now)
+					local sp = Camera:WorldToViewportPoint(aimPos)
+					shortest = dist3D
+					bestPos = aimPos
+					bestBot = model
+					bestScreen = (sp.Z > 0) and Vector2.new(sp.X, sp.Y) or nil
+					bestPart = aimPart
+				end
+			end
+		end
+	end
+	State.LockedBot = bestBot
+	return bestPos, bestBot, bestScreen, bestPart
+end
+
 RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10, function(dt)
 	if State.Unloaded then return end
 	if not Camera or not Camera.Parent then Camera = Workspace.CurrentCamera end
@@ -4717,10 +4985,12 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 	end
 
 	local lockedAimPos, lockedScreenPt = nil, nil
+	local playerAimed = false
 
-	if Modules.AimAssist.Enabled and not State.MenuOpen and IsAimTriggered() then
+	if Modules.AimAssist.Enabled and not State.MenuOpen and IsTriggerActive(GetSetting("AimAssist", "Trigger") or "Always") then
 		local aimPos, targetPlr, screenPt, aimPart = AcquireTarget(aimOrigin2D, now)
 		if aimPos and targetPlr then
+			playerAimed = true
 			lockedAimPos = aimPos
 			lockedScreenPt = screenPt
 			State.LockedAimPos = aimPos
@@ -4743,13 +5013,60 @@ RunService:BindToRenderStep("HunterDLS_Aim", Enum.RenderPriority.Last.Value + 10
 			Camera.CFrame = CFrame.lookAt(camPos, camPos + State.AimSmoothedLook)
 		else
 			State.LockedTarget = nil
-			State.LockedAimPos = nil
-			State.LockedTargetPart = nil
-			State.AimSmoothedLook = nil
-			State.AimLastTarget = nil
 		end
 	else
 		State.LockedTarget = nil
+	end
+
+	local botAimed = false
+	if not playerAimed and not State.MenuOpen then
+		local botPos, botModel, botScreen, botPart, smoothVal, shouldFire, fireDelay = nil, nil, nil, nil, 1, false, 0.08
+		if Modules.BotKill.Enabled then
+			botPos, botModel, botScreen, botPart = AcquireBotKillTarget(aimOrigin2D, now)
+			smoothVal = GetSetting("BotKill", "Smoothness") or 1
+			shouldFire = true
+			fireDelay = GetSetting("BotKill", "FireDelay") or 0.08
+		elseif Modules.BotAim.Enabled and IsTriggerActive(GetSetting("BotAim", "Trigger") or "Always") then
+			botPos, botModel, botScreen, botPart = AcquireBotFOVTarget(aimOrigin2D, now)
+			smoothVal = GetSetting("BotAim", "Smoothness") or 2
+			shouldFire = GetSetting("BotAim", "AutoFire")
+			fireDelay = 0.08
+		else
+			State.LockedBot = nil
+		end
+
+		if botPos and botModel then
+			botAimed = true
+			State.LockedAimPos = botPos
+			State.LockedTargetPart = botPart
+			local camPos = Camera.CFrame.Position
+			local goalLook = (botPos - camPos).Unit
+
+			if not State.AimSmoothedLook or State.AimLastTarget ~= botModel then
+				State.AimSmoothedLook = Camera.CFrame.LookVector
+				State.AimLastTarget = botModel
+			end
+
+			if smoothVal <= 1 then
+				State.AimSmoothedLook = goalLook
+			else
+				local alpha = math.clamp(1 - math.exp(-(dt or 0.016) * (28 / smoothVal)), 0.05, 1)
+				State.AimSmoothedLook = State.AimSmoothedLook:Lerp(goalLook, alpha).Unit
+			end
+			Camera.CFrame = CFrame.lookAt(camPos, camPos + State.AimSmoothedLook)
+
+			if shouldFire and not UserInputService:GetFocusedTextBox() then
+				local alignDist = botScreen and (botScreen - aimOrigin2D).Magnitude or math.huge
+				if smoothVal <= 1 or (botScreen and alignDist <= 34) then
+					FireWeapon(fireDelay)
+				end
+			end
+		else
+			State.LockedBot = nil
+		end
+	end
+
+	if not playerAimed and not botAimed then
 		State.LockedAimPos = nil
 		State.LockedTargetPart = nil
 		State.AimSmoothedLook = nil
@@ -4845,56 +5162,20 @@ local function HideESPData(data)
 	if data.Corners then for i = 1, #data.Corners do data.Corners[i].Visible = false end end
 end
 
-local function UpdateESP(player, myRootPos, th)
-	if player == LocalPlayer or not Camera then return end
-	local char = player.Character
-	local alive = IsCharacterAlive(player, char)
-
-	if not alive or (not Modules.PlayerESP.Enabled and not Modules.Tracers.Enabled) then
-		HideESPData(State.ESPObjects[player])
+local function RenderEntityESP(entityKey, char, root, head, hpPct, hpColor, displayName, dist, col, espCfg, tracerCfg)
+	if not espCfg.Active and not tracerCfg.Active then
+		HideESPData(State.ESPObjects[entityKey])
 		return
 	end
 
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root = char:FindFirstChild("HumanoidRootPart")
-	local head = char:FindFirstChild("Head")
-	local dist = myRootPos and math.floor((myRootPos - root.Position).Magnitude) or 0
-
-	local espActive = Modules.PlayerESP.Enabled
-		and not (GetSetting("PlayerESP", "TeamCheck") and IsTeammate(player))
-		and dist <= (GetSetting("PlayerESP", "MaxDist") or 1500)
-
-	local tracerActive = Modules.Tracers.Enabled
-		and not (GetSetting("Tracers", "TeamCheck") and IsTeammate(player))
-		and dist <= (GetSetting("Tracers", "MaxDist") or 1500)
-
-	if not espActive and not tracerActive then
-		HideESPData(State.ESPObjects[player])
-		return
-	end
-
-	local data = State.ESPObjects[player]
+	local data = State.ESPObjects[entityKey]
 	if not data or data.Character ~= char then
-		CleanupESP(player)
+		CleanupESP(entityKey)
 		data = { Character = char, Bones = {}, Joints = {}, BoxEdges = {}, Corners = {}, ProjectedCorners = {} }
-		State.ESPObjects[player] = data
+		State.ESPObjects[entityKey] = data
 	end
 
-	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-	local hpColor = Color3.fromHSV(hpPct * 0.33, 0.80, 0.98)
-	local colorMode = GetSetting("PlayerESP", "ColorMode") or "Theme"
-	local col
-	if player == State.LockedTarget then
-		col = Color3.fromRGB(244, 63, 94)
-	elseif colorMode == "Health" then
-		col = hpColor
-	elseif colorMode == "Team" then
-		col = IsTeammate(player) and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(248, 113, 113)
-	else
-		col = IsTeammate(player) and Color3.fromRGB(52, 211, 153) or th.Bright
-	end
-
-	if espActive and GetSetting("PlayerESP", "Chams") then
+	if espCfg.Active and espCfg.Chams then
 		if not data.Highlight or not data.Highlight.Parent then
 			local hl = Instance.new("Highlight")
 			hl.Name = "HunterDLS_Highlight"
@@ -4911,12 +5192,12 @@ local function UpdateESP(player, myRootPos, th)
 		data.Highlight.Enabled = false
 	end
 
-	local boxStyle = GetSetting("PlayerESP", "BoxStyle") or "Corner"
+	local boxStyle = espCfg.BoxStyle or "Corner"
 	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
 	local anyCornerOn = false
 	local allInFront = true
 
-	if espActive and (boxStyle ~= "Off" or GetSetting("PlayerESP", "HealthBar")) then
+	if espCfg.Active and (boxStyle ~= "Off" or espCfg.HealthBar) then
 		local cf = root.CFrame
 		for i = 1, 8 do
 			local sp, on = Camera:WorldToViewportPoint(cf:PointToWorldSpace(BOX_CORNER_OFFSETS[i]))
@@ -4933,9 +5214,9 @@ local function UpdateESP(player, myRootPos, th)
 		end
 	end
 
-	local valid2DBox = espActive and anyCornerOn and allInFront and (maxX - minX > 4) and (maxY - minY > 6)
+	local valid2DBox = espCfg.Active and anyCornerOn and allInFront and (maxX - minX > 4) and (maxY - minY > 6)
 
-	if valid2DBox and (boxStyle == "Corner" or boxStyle == "Full2D") and GetSetting("PlayerESP", "BoxFill") then
+	if valid2DBox and (boxStyle == "Corner" or boxStyle == "Full2D") and espCfg.BoxFill then
 		if not data.BoxFill then
 			local bf = Instance.new("Frame")
 			bf.BorderSizePixel = 0
@@ -5025,7 +5306,7 @@ local function UpdateESP(player, myRootPos, th)
 		end
 	end
 
-	if valid2DBox and GetSetting("PlayerESP", "HealthBar") then
+	if valid2DBox and espCfg.HealthBar then
 		if not data.HPBg then
 			local bg = Instance.new("Frame")
 			bg.BackgroundColor3 = Glass.WindowBg
@@ -5057,7 +5338,7 @@ local function UpdateESP(player, myRootPos, th)
 		data.HPBg.Visible = false
 	end
 
-	local showSkel = espActive and GetSetting("PlayerESP", "Skeleton")
+	local showSkel = espCfg.Active and espCfg.Skeleton
 	local boneList = char:FindFirstChild("UpperTorso") and R15_BONES or R6_BONES
 	for i = 1, 14 do
 		local line = data.Bones[i]
@@ -5087,7 +5368,7 @@ local function UpdateESP(player, myRootPos, th)
 		if pair then
 			local pA = char:FindFirstChild(pair[1])
 			local pB = char:FindFirstChild(pair[2])
-			if pA and pB then
+			if pA and pB and pA:IsA("BasePart") and pB:IsA("BasePart") then
 				local sA, onA = Camera:WorldToViewportPoint(pA.Position)
 				local sB, onB = Camera:WorldToViewportPoint(pB.Position)
 				if onA and onB and sA.Z > 0 and sB.Z > 0 then
@@ -5106,7 +5387,7 @@ local function UpdateESP(player, myRootPos, th)
 		end
 	end
 
-	if tracerActive then
+	if tracerCfg.Active then
 		local rootScreen, onScreen = Camera:WorldToViewportPoint(root.Position)
 		local botScreen = Camera:WorldToViewportPoint(root.Position - Vector3.new(0, 3, 0))
 		if onScreen and rootScreen.Z > 0 then
@@ -5120,7 +5401,7 @@ local function UpdateESP(player, myRootPos, th)
 				data.Tracer = tr
 			end
 			local vp = Camera.ViewportSize
-			local originMode = GetSetting("Tracers", "Origin") or "Bottom"
+			local originMode = tracerCfg.OriginMode or "Bottom"
 			local originPt
 			if originMode == "Center" then
 				originPt = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
@@ -5138,7 +5419,7 @@ local function UpdateESP(player, myRootPos, th)
 		data.Tracer.Visible = false
 	end
 
-	if espActive and GetSetting("PlayerESP", "InfoTag") and (head or root) then
+	if espCfg.Active and espCfg.InfoTag and (head or root) then
 		if not data.Tag then
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "HunterDLS_InfoTag"
@@ -5194,7 +5475,7 @@ local function UpdateESP(player, myRootPos, th)
 			data.TagInfo = txt
 			data.TagFill = fill
 		end
-		local labelStr = string.format("%s  •  %dm", player.DisplayName, dist)
+		local labelStr = string.format("%s  •  %dm", displayName, dist)
 		local sz = TextService:GetTextSize(labelStr, 10, Enum.Font.GothamBold, Vector2.new(240, 18))
 		data.TagPill.Size = UDim2.fromOffset(math.clamp(math.ceil(sz.X) + 18, 76, 170), 28)
 		data.TagStroke.Color = col
@@ -5205,6 +5486,146 @@ local function UpdateESP(player, myRootPos, th)
 		data.TagFill.BackgroundColor3 = hpColor
 	elseif data.Tag then
 		data.Tag.Enabled = false
+	end
+end
+
+local function UpdateESP(player, myRootPos, th)
+	if player == LocalPlayer or not Camera then return end
+	local char = player.Character
+	local alive = IsCharacterAlive(player, char)
+
+	if not alive or (not Modules.PlayerESP.Enabled and not Modules.Tracers.Enabled) then
+		HideESPData(State.ESPObjects[player])
+		return
+	end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local head = char:FindFirstChild("Head")
+	local dist = myRootPos and math.floor((myRootPos - root.Position).Magnitude) or 0
+
+	local espActive = Modules.PlayerESP.Enabled
+		and not (GetSetting("PlayerESP", "TeamCheck") and IsTeammate(player))
+		and dist <= (GetSetting("PlayerESP", "MaxDist") or 1500)
+
+	local tracerActive = Modules.Tracers.Enabled
+		and not (GetSetting("Tracers", "TeamCheck") and IsTeammate(player))
+		and dist <= (GetSetting("Tracers", "MaxDist") or 1500)
+
+	local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+	local hpColor = Color3.fromHSV(hpPct * 0.33, 0.80, 0.98)
+	local colorMode = GetSetting("PlayerESP", "ColorMode") or "Theme"
+	local col
+	if player == State.LockedTarget then
+		col = Color3.fromRGB(244, 63, 94)
+	elseif colorMode == "Health" then
+		col = hpColor
+	elseif colorMode == "Team" then
+		col = IsTeammate(player) and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(248, 113, 113)
+	else
+		col = IsTeammate(player) and Color3.fromRGB(52, 211, 153) or th.Bright
+	end
+
+	RenderEntityESP(player, char, root, head, hpPct, hpColor, player.DisplayName, dist, col, {
+		Active = espActive,
+		BoxStyle = GetSetting("PlayerESP", "BoxStyle") or "Corner",
+		BoxFill = GetSetting("PlayerESP", "BoxFill"),
+		Chams = GetSetting("PlayerESP", "Chams"),
+		HealthBar = GetSetting("PlayerESP", "HealthBar"),
+		Skeleton = GetSetting("PlayerESP", "Skeleton"),
+		InfoTag = GetSetting("PlayerESP", "InfoTag"),
+	}, {
+		Active = tracerActive,
+		OriginMode = GetSetting("Tracers", "Origin") or "Bottom",
+	})
+end
+
+local botSeenPositions = {}
+local botCandidates = {}
+local function UpdateBotsESP(myRootPos, th)
+	if not Modules.BotESP.Enabled or not Camera then
+		for model in pairs(State.BotCache) do
+			if State.ESPObjects[model] then
+				HideESPData(State.ESPObjects[model])
+			end
+		end
+		return
+	end
+
+	local ignoreAlly = GetSetting("BotESP", "IgnoreAlly")
+	local maxDist = GetSetting("BotESP", "MaxDist") or 1000
+	local boxStyle = GetSetting("BotESP", "BoxStyle") or "Corner"
+	local boxFill = GetSetting("BotESP", "BoxFill")
+	local chams = GetSetting("BotESP", "Chams")
+	local healthBar = GetSetting("BotESP", "HealthBar")
+	local skel = GetSetting("BotESP", "Skeleton")
+	local infoTag = GetSetting("BotESP", "InfoTag")
+	local tracers = GetSetting("BotESP", "Tracers")
+	local colorMode = GetSetting("BotESP", "ColorMode") or "Violet"
+	local tracerOrigin = GetSetting("Tracers", "Origin") or "Bottom"
+
+	table.clear(botSeenPositions)
+	table.clear(botCandidates)
+	for model in pairs(State.BotCache) do
+		local root, head, hum, hp, maxHp = GetBotInfo(model, ignoreAlly)
+		if not root then
+			HideESPData(State.ESPObjects[model])
+		else
+			table.insert(botCandidates, {
+				Model = model,
+				Root = root,
+				Head = head,
+				Hp = hp,
+				MaxHp = maxHp,
+				Score = ((model == State.LockedBot) and 2 or 0) + (hum and 1 or 0),
+			})
+		end
+	end
+
+	if #botCandidates > 1 then
+		table.sort(botCandidates, function(a, b) return a.Score > b.Score end)
+	end
+
+	for _, item in ipairs(botCandidates) do
+		local model, root, head, hp, maxHp = item.Model, item.Root, item.Head, item.Hp, item.MaxHp
+		local pos = root.Position
+		local isDup = false
+		for i = 1, #botSeenPositions do
+			if (botSeenPositions[i] - pos).Magnitude < 0.7 then
+				isDup = true
+				break
+			end
+		end
+		local dist = myRootPos and math.floor((myRootPos - pos).Magnitude) or 0
+		if isDup or dist > maxDist then
+			HideESPData(State.ESPObjects[model])
+		else
+			table.insert(botSeenPositions, pos)
+			local hpPct = math.clamp(hp / math.max(maxHp, 1), 0, 1)
+			local hpColor = Color3.fromHSV(hpPct * 0.33, 0.80, 0.98)
+			local col
+			if model == State.LockedBot then
+				col = Color3.fromRGB(244, 63, 94)
+			elseif colorMode == "Health" then
+				col = hpColor
+			elseif colorMode == "Violet" then
+				col = Color3.fromRGB(168, 130, 255)
+			else
+				col = th.Bright
+			end
+			RenderEntityESP(model, model, root, head, hpPct, hpColor, "[BOT] " .. model.Name, dist, col, {
+				Active = true,
+				BoxStyle = boxStyle,
+				BoxFill = boxFill,
+				Chams = chams,
+				HealthBar = healthBar,
+				Skeleton = skel,
+				InfoTag = infoTag,
+			}, {
+				Active = tracers,
+				OriginMode = tracerOrigin,
+			})
+		end
 	end
 end
 
@@ -5385,6 +5806,51 @@ Track(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
+	-- BotKill hunting movement (MoveTo / Orbit / BehindStep / AimOnly)
+	if Modules.BotKill.Enabled and not Modules.Fly.Enabled and not State.MenuOpen then
+		local botModel = State.LockedBot
+		local bRoot = botModel and GetBotInfo(botModel, GetSetting("BotKill", "IgnoreAlly")) or nil
+		if bRoot then
+			local moveMode = GetSetting("BotKill", "MoveMode") or "MoveTo"
+			local stopDist = GetSetting("BotKill", "StopDist") or 18
+			local dist3D = (bRoot.Position - root.Position).Magnitude
+			if moveMode == "MoveTo" then
+				if dist3D > stopDist then
+					hum:MoveTo(bRoot.Position)
+					State.BotKillMoving = true
+				elseif State.BotKillMoving then
+					hum:MoveTo(root.Position)
+					State.BotKillMoving = false
+				end
+			elseif moveMode == "Orbit" then
+				local rad = math.max(stopDist, 4)
+				local spd = 34
+				State.BotHuntAngle = (State.BotHuntAngle + safeDt * (spd / rad)) % (math.pi * 2)
+				local dx = bRoot.Position.X + math.cos(State.BotHuntAngle) * rad
+				local dz = bRoot.Position.Z + math.sin(State.BotHuntAngle) * rad
+				local flat = Vector3.new(dx - root.Position.X, 0, dz - root.Position.Z)
+				if flat.Magnitude > 0.3 then
+					local velXZ = flat.Unit * spd
+					root.AssemblyLinearVelocity = Vector3.new(velXZ.X, root.AssemblyLinearVelocity.Y, velXZ.Z)
+				end
+			elseif moveMode == "BehindStep" and dist3D > 4 then
+				local goalPos = (bRoot.CFrame * CFrame.new(0, 0, math.min(stopDist, 8))).Position
+				local delta = goalPos - root.Position
+				local stepMax = 48 * safeDt
+				if delta.Magnitude > 1.5 then
+					local step = (delta.Magnitude > stepMax) and (delta.Unit * stepMax) or delta
+					root.CFrame = root.CFrame + step
+				end
+			end
+		elseif State.BotKillMoving then
+			hum:MoveTo(root.Position)
+			State.BotKillMoving = false
+		end
+	elseif State.BotKillMoving then
+		hum:MoveTo(root.Position)
+		State.BotKillMoving = false
+	end
+
 	-- MotionTrail management
 	if Modules.MotionTrail.Enabled then
 		if not State.TrailObj or State.TrailObj.Parent ~= root then
@@ -5513,7 +5979,7 @@ Track(RunService.Stepped:Connect(function()
 	end
 end))
 
--- Visual restore right before frame draw when HideLocal is enabled ("у себя всё нормально")
+-- Enforces SpinBot across RenderStepped (after camera scripts) or applies HideLocal visual orientation
 RunService:BindToRenderStep("HunterDLS_SpinVis", Enum.RenderPriority.Last.Value + 20, function(dt)
 	if State.Unloaded or not Modules.SpinBot.Enabled then return end
 	local hum = State.LocalHum
@@ -5522,6 +5988,8 @@ RunService:BindToRenderStep("HunterDLS_SpinVis", Enum.RenderPriority.Last.Value 
 	if GetSetting("SpinBot", "HideLocal") or IsSpinPaused(os.clock()) then
 		local nYaw = ComputeDesiredNormalYaw(hum, dt)
 		ApplyRootYaw(root, nYaw)
+	else
+		ApplyRootYaw(root, State.SpinAppliedYaw)
 	end
 end)
 
@@ -5593,6 +6061,11 @@ Unload = function()
 	local hum = State.LocalHum
 	if hum and State.SavedWalkSpeed ~= nil then hum.WalkSpeed = State.SavedWalkSpeed end
 	State.SavedWalkSpeed = nil
+	if State.BotKillMoving and hum and hum.Parent and State.LocalRoot then
+		pcall(function() hum:MoveTo(State.LocalRoot.Position) end)
+	end
+	State.BotKillMoving = false
+	State.LockedBot = nil
 
 	CleanupFlyConstraints()
 	CleanupTrail()
@@ -5614,6 +6087,7 @@ Unload = function()
 	table.clear(State.GlassBorders)
 	table.clear(State.AvatarCache)
 	table.clear(State.TargetVelCache)
+	table.clear(State.BotCache)
 	table.clear(CardCache)
 
 	if WorldCC and WorldCC.Parent then WorldCC:Destroy() end
@@ -5805,11 +6279,14 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	-- 3D Target Ring
+	-- 3D Target Ring (supports locked player or locked bot)
 	local target = State.LockedTarget
 	local tChar = target and target.Character
-	local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
-	if Modules.Target3DRing.Enabled and target and IsCharacterAlive(target, tChar) and tRoot then
+	local tRoot = (target and IsCharacterAlive(target, tChar)) and tChar:FindFirstChild("HumanoidRootPart") or nil
+	if not tRoot and State.LockedBot then
+		tRoot = GetBotInfo(State.LockedBot, false)
+	end
+	if Modules.Target3DRing.Enabled and tRoot then
 		Set3DRingVisible(true)
 		local spd = GetSetting("Target3DRing", "Speed") or 2.5
 		local rad = GetSetting("Target3DRing", "Radius") or 3.2
@@ -5945,9 +6422,9 @@ Track(RunService.RenderStepped:Connect(function(dt)
 		CrosshairDot.Visible = false
 	end
 
-	-- TargetHUD
+	-- TargetHUD (supports Player or Bot target)
 	local hudTarget = target
-	if Modules.TargetHUD.Enabled and (GetSetting("TargetHUD", "Mode") == "Crosshair") and not hudTarget and Camera then
+	if Modules.TargetHUD.Enabled and (GetSetting("TargetHUD", "Mode") == "Crosshair") and not hudTarget and not State.LockedBot and Camera then
 		local vp = Camera.ViewportSize
 		hudTarget = FindCrosshairTarget(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
 	end
@@ -5993,6 +6470,31 @@ Track(RunService.RenderStepped:Connect(function(dt)
 					end
 				end)
 			end
+		end
+	elseif Modules.TargetHUD.Enabled and State.LockedBot then
+		local bRoot, _, _, bHp, bMaxHp = GetBotInfo(State.LockedBot, false)
+		if bRoot then
+			TargetHUD.Visible = true
+			local dist = myRootPos and math.floor((bRoot.Position - myRootPos).Magnitude) or 0
+			local hp = math.max(math.floor(bHp + 0.5), 0)
+			local maxHp = math.max(math.floor(bMaxHp + 0.5), 1)
+			local hpGoal = math.clamp(hp / maxHp, 0, 1)
+			if lastTargetId ~= State.LockedBot then
+				lastTargetId = State.LockedBot
+				targetHPSmooth = hpGoal
+				targetHPTrail = hpGoal
+				TargetAvatar.Image = ""
+				TargetAvatar.BackgroundTransparency = 0.25
+			else
+				targetHPSmooth = targetHPSmooth + (hpGoal - targetHPSmooth) * math.clamp(dt * 14, 0.08, 1)
+				targetHPTrail = targetHPTrail + (hpGoal - targetHPTrail) * math.clamp(dt * 4, 0.03, 1)
+			end
+			TargetNameLbl.Text = "[BOT] " .. State.LockedBot.Name
+			TargetSubLbl.Text = string.format("%d / %d HP  •  %dm", hp, maxHp, dist)
+			TargetHPFill.Size = UDim2.fromScale(targetHPSmooth, 1)
+			TargetHPTrail.Size = UDim2.fromScale(math.max(targetHPSmooth, targetHPTrail), 1)
+		else
+			TargetHUD.Visible = false
 		end
 	else
 		TargetHUD.Visible = false
@@ -6100,12 +6602,14 @@ Track(RunService.RenderStepped:Connect(function(dt)
 			UpdateESP(p, myRootPos, th)
 		end
 	end
+	UpdateBotsESP(myRootPos, th)
 end))
 
 -- Auto-load saved/synced config silently on startup, and ensure initial config file is synced
 if not LoadConfig(true) and GetSetting("ConfigManager", "AutoSave") then
 	SaveConfig(true)
 end
+RefreshFOVCircle()
 if Modules.MenuBlur.Enabled and State.MenuOpen then
 	MenuBlur.Enabled = true
 	MenuBlur.Size = GetSetting("MenuBlur", "BlurSize") or 18
